@@ -11,3 +11,7 @@ from .collab import CompanyApp, Dashboard, Message, Notification  # noqa
 from .calendar import CalendarAttendee, CalendarEvent, GoogleAccount  # noqa
 from .finance import CashPlanItem, FinInstrument, FinMovement, Vault, VaultCount, VaultMovement  # noqa
 from .documents import DocFolder, Document, DocumentSignature, DocumentVersion  # noqa
+from .operations import (  # noqa
+    Bom, DeliveryRoute, Lead, Lot, Picking, PosOrder, PosSession, Pricelist, Product, ProductionOrder, PurchaseOrder,
+    PurchaseOrderLine, SaleOrder, SaleOrderLine, StockMove, StockQuant, Vehicle, Warehouse,
+)

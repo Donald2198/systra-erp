@@ -54,6 +54,24 @@ PERMISSIONS: dict[str, str] = {
     "vault.approve": "Aprobar arqueos y contabilizar faltantes/sobrantes",
     "documents.read": "Ver el gestor documental",
     "documents.write": "Crear carpetas, subir documentos y versiones, solicitar firmas",
+    # Operaciones (ventas, compras, inventarios, producción, logística)
+    "products.read": "Ver productos, existencias, kardex y lotes",
+    "products.write": "Crear/editar productos, bodegas y códigos de barras",
+    "stock.write": "Registrar ajustes, traslados e inventario inicial",
+    "sales.read": "Ver cotizaciones y pedidos de venta",
+    "sales.write": "Crear/editar cotizaciones",
+    "sales.confirm": "Confirmar, despachar y facturar pedidos de venta",
+    "sales.credit_override": "Autorizar pedidos que exceden el límite de crédito",
+    "crm.read": "Ver oportunidades del CRM",
+    "crm.write": "Gestionar oportunidades del CRM",
+    "pos.use": "Vender en el punto de venta y abrir/cerrar caja",
+    "purchases.read": "Ver órdenes de compra",
+    "purchases.write": "Crear órdenes de compra, recibir y facturar",
+    "purchases.approve": "Aprobar o rechazar órdenes de compra",
+    "logistics.read": "Ver despachos, rutas y flota",
+    "logistics.write": "Planificar rutas y confirmar entregas",
+    "production.read": "Ver listas de materiales y órdenes de producción",
+    "production.write": "Gestionar listas de materiales y producir",
 }
 
 # Permisos agregados en v0.5 (RR. HH.): se incorporan una sola vez a los roles del sistema existentes
@@ -62,6 +80,9 @@ HR_PERMISSIONS = ["hr.read", "hr.write", "attendance.write", "leaves.request", "
 # Permisos agregados en v0.5 (Finanzas, Caja de resguardo, Documentos): se incorporan una sola vez a los roles de sistema ya existentes
 NEW_IN_V05 = ["finance.read", "finance.write", "vault.read", "vault.write", "vault.count", "vault.approve",
               "documents.read", "documents.write"]
+
+OPS_PERMISSIONS = [p for p in PERMISSIONS if p.split(".")[0] in
+                   ("products", "stock", "sales", "crm", "pos", "purchases", "logistics", "production")]
 
 _READ = [p for p in PERMISSIONS if p.endswith(".read")]
 _ALL = list(PERMISSIONS)
@@ -112,3 +133,9 @@ DEFAULT_ROLES: dict[str, dict] = {
         "permissions": ["dashboard.read", "reports.read", "accounts.read", "documents.read"],
     },
 }
+
+# Permisos de operaciones para roles que no son administradores
+DEFAULT_ROLES["gerente_general"]["permissions"] += ["sales.confirm", "sales.credit_override", "purchases.approve"]
+DEFAULT_ROLES["auxiliar_contable"]["permissions"] += ["sales.write", "purchases.write", "crm.write"]
+DEFAULT_ROLES["cajero"]["permissions"] += ["pos.use", "products.read", "sales.read"]
+DEFAULT_ROLES["consulta"]["permissions"] += ["products.read", "sales.read", "purchases.read"]

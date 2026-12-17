@@ -615,6 +615,8 @@ def load_demo(db: Session, company: Company, today: date | None = None):
         from ..core.errors import BusinessError
         raise BusinessError("La empresa ya tiene datos de demostración; elimínelos antes de volver a cargarlos")
     DemoBuilder(db, company, today or date.today()).run()
+    from . import ops_demo
+    ops_demo.seed(db, company, today)  # inventarios, compras, ventas, CRM, POS, logística y producción
     return demo_status(db, company.id)
 
 
@@ -631,6 +633,8 @@ def purge_demo(db: Session, company: Company) -> dict:
     tipos de cambio, ejercicios y la configuración de la empresa."""
     cid = company.id
     before = demo_status(db, cid)
+    from . import ops_demo
+    ops_demo.purge(db, cid)  # documentos de operaciones (referencian facturas, pagos y asientos)
     from . import demo_v05
     demo_v05.purge(db, cid)
     demo_entries = select(JournalEntry.id).where(JournalEntry.company_id == cid, JournalEntry.is_demo.is_(True))

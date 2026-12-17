@@ -72,6 +72,17 @@ for _router, _code in ((hr_api.employees_router, "empleados"), (hr_api.payroll_r
                        (hr_api.attendance_router, "asistencias"), (hr_api.leaves_router, "vacaciones")):
     app.include_router(_router, prefix=API, dependencies=[Depends(require_app(_code))])
 
+# Operaciones (inventarios, compras, ventas, CRM, POS, lotes, código de barras, logística, producción):
+# cada router queda bloqueado si su aplicación no está activa en la empresa
+from .api import crm as crm_api, inventory as inventory_api, operations_extra as ops_api, pos as pos_api  # noqa: E402
+from .api import purchase_control as purchase_control_api, purchases as purchases_api, sales as sales_api  # noqa: E402
+
+for _router, _app in ((inventory_api.router, "inventarios"), (sales_api.router, "ventas"), (crm_api.router, "crm"),
+                      (pos_api.router, "pos"), (purchases_api.router, "compras"), (purchase_control_api.router, "control_compras"),
+                      (ops_api.lots_router, "lotes"), (ops_api.barcode_router, "codigo_barras"),
+                      (ops_api.logistics_router, "logistica"), (ops_api.production_router, "produccion")):
+    app.include_router(_router, prefix=API, dependencies=[Depends(require_app(_app))])
+
 
 @app.get(f"{API}/health", tags=["Sistema"])
 def health():
@@ -144,6 +155,8 @@ def init_db():
             log.info("Usuario contador creado: %s", acct.email)
         from .services.calendar import ensure_demo_calendar
         ensure_demo_calendar(db)
+        from .services import ops_demo
+        ops_demo.on_startup(db)  # permisos de operaciones en roles existentes y demo de operaciones
         db.commit()
 
 

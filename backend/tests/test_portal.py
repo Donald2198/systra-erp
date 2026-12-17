@@ -13,12 +13,18 @@ def test_apps_registry_and_defaults(clean):
     assert len(apps) == 29
     assert apps["contabilidad"]["state"] == "active" and apps["contabilidad"]["core"]
     assert apps["facturacion"]["state"] == "active"
-    assert apps["nomina"]["state"] == "active" and apps["inventarios"]["state"] == "coming"
-    assert sum(a["status"] == "available" for a in apps.values()) >= 18  # 11 iniciales + Calendario + 4 RR. HH. + Finanzas, Caja de resguardo, Documentos
+    assert apps["nomina"]["state"] == "active"
+    assert apps["inventarios"]["state"] == "active" and apps["ventas"]["state"] == "active"
+    assert sum(a["status"] == "available" for a in apps.values()) >= 28  # 18 previas + 10 de operaciones
 
 
 def test_coming_app_cannot_be_installed(clean):
-    r = clean.post("/apps/inventarios/install")
+    from app.core import apps as reg
+    coming = [a for a in reg.APPS if a.get("status") == "coming"]
+    if not coming:  # todas las apps del registro ya están disponibles
+        assert clean.post("/apps/no_existe/install").status_code in (404, 422)
+        return
+    r = clean.post(f"/apps/{coming[0]["code"]}/install")
     assert r.status_code == 422 and r.json()["code"] == "app_not_available"
 
 
@@ -46,6 +52,8 @@ def test_deactivate_blocks_api_and_reactivate(clean):
 
 
 def test_install_activates_dependencies(clean):
+    for code in ("pos", "ventas", "control_compras", "compras", "crm"):  # apps que dependen de Facturación/Contactos
+        assert clean.post(f"/apps/{code}/deactivate").status_code == 200
     for dep in ("finanzas", "caja_resguardo"):
         assert clean.post(f"/apps/{dep}/deactivate").status_code == 200
     assert clean.post("/apps/tesoreria/deactivate").status_code == 200
@@ -58,6 +66,8 @@ def test_install_activates_dependencies(clean):
     r = clean.post("/apps/caja_resguardo/install")
     assert r.json()["activated"] == ["caja_resguardo"]
     assert clean.post("/apps/finanzas/install").status_code == 200
+    for code in ("pos", "control_compras", "crm"):
+        assert clean.post(f"/apps/{code}/install").status_code == 200
 
 
 def test_configure_label_and_order(clean):
