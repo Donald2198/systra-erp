@@ -532,6 +532,10 @@ class DemoBuilder:
         self.budget_2026()
         self.hr_activity()
         self.bank_statement()
+        self.users()  # idempotente: los usuarios demo se necesitan para custodios, arqueos y firmas
+        self.db.flush()
+        from . import demo_v05
+        demo_v05.build(self)  # Finanzas, Caja de resguardo y Documentos
         # Períodos cerrados hasta dos meses antes de hoy
         limit = date(self.today.year, self.today.month, 1) - timedelta(days=32)
         for p in self.db.scalars(select(Period).where(Period.company_id == self.cid, Period.date_end <= limit, Period.state == "open")):
@@ -627,6 +631,8 @@ def purge_demo(db: Session, company: Company) -> dict:
     tipos de cambio, ejercicios y la configuración de la empresa."""
     cid = company.id
     before = demo_status(db, cid)
+    from . import demo_v05
+    demo_v05.purge(db, cid)
     demo_entries = select(JournalEntry.id).where(JournalEntry.company_id == cid, JournalEntry.is_demo.is_(True))
     for fy in db.scalars(select(FiscalYear).where(FiscalYear.company_id == cid)):
         if fy.closing_entry_id or fy.opening_entry_id:

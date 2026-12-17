@@ -247,24 +247,33 @@ def _json_default(o):
 
 @router.get("/backup")
 def backup(ctx: Ctx = Depends(require("settings.manage"))):
-    """Respaldo lógico completo de la empresa en JSON (todas las tablas con company_id + detalle relacionado)."""
+    """Respaldo lógico completo de la empresa en JSON (todas las tablas con company_id + detalle relacionado, binarios en base64)."""
     from ..core import audit
+    from ..services.backup import export_company
 
-    data = {"generated_at": datetime.now().isoformat(), "company": to_dict(ctx.company), "tables": {}}
-    company_tables = [t for t in Base.metadata.sorted_tables if "company_id" in t.c and t.name not in ("user_companies",)]
-    for t in company_tables:
-        data["tables"][t.name] = [dict(r._mapping) for r in ctx.db.execute(t.select().where(t.c.company_id == ctx.company_id))]
-    for child, fk, parent in (("journal_lines", None, None), ("invoice_lines", "invoice_id", "invoices"),
-                              ("payment_allocations", "payment_id", "payments"), ("budget_lines", "budget_id", "budgets"),
-                              ("bank_statement_lines", "statement_id", "bank_statements"), ("depreciation_lines", "asset_id", "fixed_assets")):
-        if not fk:
-            continue
-        ct, pt = Base.metadata.tables[child], Base.metadata.tables[parent]
-        ids = select(pt.c.id).where(pt.c.company_id == ctx.company_id)
-        data["tables"][child] = [dict(r._mapping) for r in ctx.db.execute(ct.select().where(ct.c[fk].in_(ids)))]
+    body = export_company(ctx.db, ctx.company)
     audit.log(ctx.db, "backup", "Company", ctx.company_id, "Descarga de respaldo de la empresa")
     ctx.db.commit()
-    body = json.dumps(data, default=_json_default, ensure_ascii=False, indent=1)
     fn = f"respaldo_{ctx.company.name.replace(' ', '_')}_{date.today()}.json"
     from urllib.parse import quote
     return Response(body, media_type="application/json", headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fn)}"})
+
+
+@router.post("/backup/restore")
+def restore_backup(file: UploadFile = File(...), name: str | None = Form(None), ctx: Ctx = Depends(require("settings.manage"))):
+    """Restaura un respaldo JSON como una EMPRESA NUEVA (no sobrescribe la actual). Requiere ser superadministrador."""
+    from ..core import audit
+    from ..services.backup import restore_as_new_company
+
+    if not ctx.user.is_superadmin:
+        raise Forbidden("Solo un superadministrador puede restaurar respaldos")
+    raw = file.file.read()
+    if len(raw) > 200 * 1024 * 1024:
+        raise BusinessError("El respaldo supera 200 MB")
+    info = restore_as_new_company(ctx.db, raw, ctx.user, name)
+    from ..services.apps import ensure_company_apps
+    from ..models import Company as _C
+    ensure_company_apps(ctx.db, ctx.db.get(_C, info["company_id"]))
+    audit.log(ctx.db, "restore", "Company", info["company_id"], f"Respaldo restaurado como «{info['company_name']}» ({info['total_rows']} registros)")
+    ctx.db.commit()
+    return info

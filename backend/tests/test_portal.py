@@ -14,7 +14,7 @@ def test_apps_registry_and_defaults(clean):
     assert apps["contabilidad"]["state"] == "active" and apps["contabilidad"]["core"]
     assert apps["facturacion"]["state"] == "active"
     assert apps["nomina"]["state"] == "active" and apps["inventarios"]["state"] == "coming"
-    assert sum(a["status"] == "available" for a in apps.values()) >= 15  # 11 iniciales + Calendario + 4 de RR. HH.
+    assert sum(a["status"] == "available" for a in apps.values()) >= 18  # 11 iniciales + Calendario + 4 RR. HH. + Finanzas, Caja de resguardo, Documentos
 
 
 def test_coming_app_cannot_be_installed(clean):
@@ -30,6 +30,9 @@ def test_core_and_dependencies_protected(clean):
 
 def test_deactivate_blocks_api_and_reactivate(clean):
     assert clean.get("/bank/accounts").status_code == 200
+    assert clean.post("/apps/tesoreria/deactivate").json()["code"] == "app_dependency"  # Finanzas y Caja de resguardo dependen de ella
+    for dep in ("finanzas", "caja_resguardo"):
+        assert clean.post(f"/apps/{dep}/deactivate").status_code == 200
     r = clean.post("/apps/tesoreria/deactivate")
     assert r.status_code == 200, r.text
     r = clean.get("/bank/accounts")
@@ -38,9 +41,13 @@ def test_deactivate_blocks_api_and_reactivate(clean):
     r = clean.post("/apps/tesoreria/install")
     assert r.status_code == 200 and r.json()["activated"] == ["tesoreria"]
     assert clean.get("/bank/accounts").status_code == 200
+    for dep in ("finanzas", "caja_resguardo"):
+        assert clean.post(f"/apps/{dep}/install").status_code == 200
 
 
 def test_install_activates_dependencies(clean):
+    for dep in ("finanzas", "caja_resguardo"):
+        assert clean.post(f"/apps/{dep}/deactivate").status_code == 200
     assert clean.post("/apps/tesoreria/deactivate").status_code == 200
     assert clean.post("/apps/facturacion/deactivate").status_code == 200
     assert clean.post("/apps/contactos/deactivate").status_code == 200
@@ -48,6 +55,9 @@ def test_install_activates_dependencies(clean):
     r = clean.post("/apps/tesoreria/install")
     assert set(r.json()["activated"]) == {"tesoreria", "facturacion", "contactos"}
     assert clean.get("/partners").status_code == 200
+    r = clean.post("/apps/caja_resguardo/install")
+    assert r.json()["activated"] == ["caja_resguardo"]
+    assert clean.post("/apps/finanzas/install").status_code == 200
 
 
 def test_configure_label_and_order(clean):

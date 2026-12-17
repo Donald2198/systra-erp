@@ -46,10 +46,22 @@ PERMISSIONS: dict[str, str] = {
     "payroll.read": "Ver planillas, colillas y salarios",
     "payroll.write": "Elaborar y calcular planillas",
     "payroll.post": "Contabilizar, pagar y anular planillas",
+    "finance.read": "Ver análisis financiero, flujo proyectado, créditos e inversiones",
+    "finance.write": "Registrar créditos, inversiones y partidas del flujo proyectado",
+    "vault.read": "Ver cajas de resguardo (bóvedas) y arqueos",
+    "vault.write": "Registrar ingresos y retiros de bóveda",
+    "vault.count": "Realizar arqueos de bóveda",
+    "vault.approve": "Aprobar arqueos y contabilizar faltantes/sobrantes",
+    "documents.read": "Ver el gestor documental",
+    "documents.write": "Crear carpetas, subir documentos y versiones, solicitar firmas",
 }
 
 # Permisos agregados en v0.5 (RR. HH.): se incorporan una sola vez a los roles del sistema existentes
 HR_PERMISSIONS = ["hr.read", "hr.write", "attendance.write", "leaves.request", "leaves.approve", "payroll.read", "payroll.write", "payroll.post"]
+
+# Permisos agregados en v0.5 (Finanzas, Caja de resguardo, Documentos): se incorporan una sola vez a los roles de sistema ya existentes
+NEW_IN_V05 = ["finance.read", "finance.write", "vault.read", "vault.write", "vault.count", "vault.approve",
+              "documents.read", "documents.write"]
 
 _READ = [p for p in PERMISSIONS if p.endswith(".read")]
 _ALL = list(PERMISSIONS)
@@ -60,7 +72,7 @@ DEFAULT_ROLES: dict[str, dict] = {
         "name": "Gerente general",
         "description": "Consulta total, aprobación de documentos y cierres",
         "permissions": _READ + ["entries.post", "invoices.post", "periods.manage", "data.export", "audit.read", "budgets.write",
-                          "leaves.request", "leaves.approve", "payroll.post"],
+                          "leaves.request", "leaves.approve", "payroll.post", "vault.approve", "documents.write"],
     },
     "gerente_financiero": {
         "name": "Gerente financiero",
@@ -76,7 +88,7 @@ DEFAULT_ROLES: dict[str, dict] = {
         "name": "Auxiliar contable",
         "description": "Registra borradores; no contabiliza ni cierra",
         "permissions": _READ + ["entries.write", "partners.write", "invoices.write", "payments.write", "attachments.write", "data.export",
-                                "hr.write", "attendance.write", "leaves.request", "payroll.write"],
+                                "hr.write", "attendance.write", "leaves.request", "payroll.write", "documents.write", "vault.write", "vault.count"],
     },
     "contralor": {
         "name": "Contralor",
@@ -92,11 +104,11 @@ DEFAULT_ROLES: dict[str, dict] = {
         "name": "Cajero",
         "description": "Cobros y pagos en caja/banco",
         "permissions": ["dashboard.read", "partners.read", "invoices.read", "payments.read", "payments.write", "bank.read", "attachments.write",
-                        "leaves.request"],
+                        "leaves.request", "vault.read", "vault.write", "vault.count", "documents.read"],
     },
     "consulta": {
         "name": "Usuario de consulta",
         "description": "Solo consulta de panel y reportes",
-        "permissions": ["dashboard.read", "reports.read", "accounts.read"],
+        "permissions": ["dashboard.read", "reports.read", "accounts.read", "documents.read"],
     },
 }

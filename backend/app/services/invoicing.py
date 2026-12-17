@@ -155,11 +155,30 @@ def post_invoice(db: Session, company: Company, inv: Invoice, user_id=None) -> I
     ledger.post_entry(db, entry, user_id)
     inv.entry_id = entry.id
     inv.number = entry.number
+    if inv.move_type == "out_invoice":
+        inv.fiscal_number = next_fiscal_number(db, company)
     inv.state = "posted"
     inv.amount_residual = inv.amount_total
     inv.payment_state = "not_paid"
     db.flush()
     return inv
+
+
+def next_fiscal_number(db: Session, company: Company) -> str | None:
+    """Numeración fiscal DGI: correlativo dentro del rango autorizado (Ajustes > DGI). Sin rango configurado no se asigna."""
+    cfg = dict((company.settings or {}).get("dgi") or {})
+    lo, hi = cfg.get("range_from"), cfg.get("range_to")
+    if not lo or not hi:
+        return None
+    nxt = int(cfg.get("next_number") or lo)
+    if nxt > int(hi):
+        raise BusinessError(f"Se agotó el rango de numeración autorizado por la DGI ({lo}–{hi}). Registre la nueva autorización en Impuestos > DGI.")
+    cfg["next_number"] = nxt + 1
+    settings = dict(company.settings or {})
+    settings["dgi"] = cfg
+    company.settings = settings
+    width = max(len(str(hi)), 6)
+    return f"{cfg.get('series') + '-' if cfg.get('series') else ''}{nxt:0{width}d}"
 
 
 def cancel_invoice(db: Session, inv: Invoice, user_id=None, reason=""):

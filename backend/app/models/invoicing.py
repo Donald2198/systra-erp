@@ -19,6 +19,7 @@ class Invoice(Base, CompanyScoped, DemoFlag):
     move_type: Mapped[str] = mapped_column(String(12), index=True)
     number: Mapped[str | None] = mapped_column(String(40), index=True)
     supplier_reference: Mapped[str | None] = mapped_column(String(60))  # Nº factura del proveedor
+    fiscal_number: Mapped[str | None] = mapped_column(String(40))  # numeración autorizada DGI (serie + correlativo)
     partner_id: Mapped[int] = mapped_column(ForeignKey("partners.id"), index=True)
     branch_id: Mapped[int | None] = mapped_column(ForeignKey("branches.id"))
     date: Mapped[_dt.date] = mapped_column(Date, index=True)

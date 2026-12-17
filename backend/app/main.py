@@ -14,6 +14,7 @@ from fastapi import Depends
 from .api import calendar as calendar_api
 from .api import hr as hr_api
 from .api import accounting, admin, apps as apps_api, assets, attachments, auth, banking, budgets, collab, dashboards, demo, invoices, partners, reports
+from .api import dgi, documents, finance, vault
 from .core.deps import require_app
 from .core import audit
 from .core.config import get_settings
@@ -60,8 +61,9 @@ async def validation_error(_: Request, exc: RequestValidationError):
 API = "/api/v1"
 # Cada router de una aplicación desactivable queda bloqueado si la app no está activa en la empresa
 GATED = {partners: "contactos", invoices: "facturacion", banking: "tesoreria", assets: "activos", budgets: "presupuestos",
-         dashboards: "tableros"}
-for r in (auth, admin, accounting, partners, invoices, banking, assets, budgets, reports, attachments, demo, apps_api, collab, dashboards):
+         dashboards: "tableros", finance: "finanzas", vault: "caja_resguardo", documents: "documentos"}
+for r in (auth, admin, accounting, partners, invoices, banking, assets, budgets, reports, attachments, demo, apps_api, collab, dashboards,
+          finance, vault, documents, dgi):
     deps = [Depends(require_app(GATED[r]))] if r in GATED else []
     app.include_router(r.router, prefix=API, dependencies=deps)
 app.include_router(calendar_api.router, prefix=API)

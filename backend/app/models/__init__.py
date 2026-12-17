@@ -9,3 +9,5 @@ from .assets import DepreciationLine, FixedAsset  # noqa
 from .hr import Attendance, Department, Employee, Leave, PayrollRun, Payslip  # noqa
 from .collab import CompanyApp, Dashboard, Message, Notification  # noqa
 from .calendar import CalendarAttendee, CalendarEvent, GoogleAccount  # noqa
+from .finance import CashPlanItem, FinInstrument, FinMovement, Vault, VaultCount, VaultMovement  # noqa
+from .documents import DocFolder, Document, DocumentSignature, DocumentVersion  # noqa
