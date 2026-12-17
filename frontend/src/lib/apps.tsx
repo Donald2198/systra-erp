@@ -37,6 +37,8 @@ export const APP_UI: Record<string, AppUi> = {
       { label: "Configuración", items: [
         { label: "Impuestos y retenciones", path: "/impuestos", perm: "taxes.read" },
         { label: "IR: anticipos y anual", path: "/ir", perm: "reports.read" },
+        { label: "Declaración DGI (DMI / VET)", path: "/dgi", perm: "reports.read" },
+        { label: "Datos fiscales DGI", path: "/dgi/configuracion", perm: "taxes.read" },
         { label: "Monedas y tipo de cambio", path: "/monedas", perm: "entries.read" },
         { label: "Períodos y cierres", path: "/periodos", perm: "entries.read" },
         { label: "Centros de costo", path: "/centros-costo", perm: "accounts.read" },
@@ -119,8 +121,16 @@ export const APP_UI: Record<string, AppUi> = {
   },
   asistencias: { icon: Fingerprint, from: "#3f6212", to: "#84cc16", home: "/asistencias", menus: [{ label: "Marcaciones", path: "/asistencias", perm: "hr.read" }] },
   vacaciones: { icon: CalendarCheck2, from: "#0891b2", to: "#67e8f9", home: "/vacaciones", menus: [{ label: "Solicitudes y saldos", path: "/vacaciones" }] },
+  finanzas: {
+    icon: LineChart, from: "#1d4ed8", to: "#60a5fa", home: "/finanzas/analisis",
+    menus: [
+      { label: "Análisis financiero", path: "/finanzas/analisis", perm: "finance.read" },
+      { label: "Flujo de caja proyectado", path: "/finanzas/flujo", perm: "finance.read" },
+      { label: "Créditos y préstamos", path: "/finanzas/creditos", perm: "finance.read" },
+      { label: "Inversiones", path: "/finanzas/inversiones", perm: "finance.read" },
+    ],
+  },
   // Próximos módulos: solo apariencia (no tienen rutas porque no están construidos)
-  finanzas: { icon: LineChart, from: "#1d4ed8", to: "#60a5fa" },
   ventas: { icon: HandCoins, from: "#15803d", to: "#4ade80" },
   compras: { icon: ShoppingCart, from: "#b45309", to: "#fbbf24" },
   inventarios: { icon: Boxes, from: "#9a3412", to: "#f97316" },
@@ -129,10 +139,10 @@ export const APP_UI: Record<string, AppUi> = {
   codigo_barras: { icon: Barcode, from: "#18181b", to: "#52525b" },
   lotes: { icon: PackageSearch, from: "#854d0e", to: "#eab308" },
   control_compras: { icon: ShoppingBag, from: "#92400e", to: "#f59e0b" },
-  caja_resguardo: { icon: Vault, from: "#1e3a8a", to: "#6366f1" },
+  caja_resguardo: { icon: Vault, from: "#1e3a8a", to: "#6366f1", home: "/boveda", menus: [{ label: "Bóvedas y arqueos", path: "/boveda", perm: "vault.read" }] },
   logistica: { icon: Truck, from: "#7c2d12", to: "#ea580c" },
   produccion: { icon: Factory, from: "#57534e", to: "#a8a29e" },
-  documentos: { icon: FileText, from: "#2563eb", to: "#93c5fd" },
+  documentos: { icon: FileText, from: "#2563eb", to: "#93c5fd", home: "/documentos", menus: [{ label: "Documentos", path: "/documentos", perm: "documents.read" }] },
 };
 
 export const FALLBACK_UI: AppUi = { icon: Archive, from: "#475569", to: "#94a3b8" };

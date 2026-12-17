@@ -138,12 +138,13 @@ Estas funciones **no están construidas**; el sistema no las simula:
 
 1. ~~Módulo de nómina~~: construido en v0.5 (ver sección «Recursos humanos y nómina»).
 2. **Inventario perpetuo (kardex)**: el costo de ventas se registra con el sistema periódico (asiento mensual).
-3. **Factura electrónica DGI**: existe la impresión interna de facturas, no la emisión electrónica autorizada.
-4. **Declaraciones en formato DGI (VET)**: existe el resumen de impuestos por período, no el archivo de declaración.
-5. **Restaurar respaldos** desde el sistema: el respaldo JSON se genera, pero la restauración se hace con `pg_restore` a nivel de base de datos.
+3. **Factura electrónica DGI** (emisión en línea con sello de la DGI): no existe. Sí existe la factura impresa en formato fiscal (numeración autorizada, serie, rango y n.º de autorización; ver sección 10).
+4. **Envío automático a la VET**: el sistema genera el Excel de la declaración y de retenciones, pero la carga en la VET la hace el contador. Los códigos de renglón y las columnas C–G deben validarse con la plantilla vigente de la DGI.
+5. **Restaurar sobre la misma empresa**: la restauración crea siempre una empresa nueva (no sobrescribe).
 6. **Migraciones completas (Alembic)**: al iniciar se agregan columnas nuevas, pero cambios de tipo o renombres requieren migraciones.
 7. Doble factor de autenticación, notificaciones por correo y flujo de aprobación de varios niveles.
-8. Los 18 módulos marcados "Próximamente" en el portal (Finanzas, Ventas, Compras, Inventarios, Punto de venta, CRM, Código de barras, Lotes, Control de compras, Caja de resguardo, Logística, Producción, Calendario, Documentos).
+8. Los 10 módulos marcados "Próximamente" en el portal (Ventas, Compras, Inventarios, Punto de venta, CRM, Código de barras, Lotes, Control de compras, Logística, Producción).
+10. Documentos: sin vista previa integrada (se descarga), sin edición en línea ni firma electrónica certificada (Ley 729).
 9. Conversaciones: mensajes uno a uno; aún sin grupos, adjuntos ni notificaciones en tiempo real (se actualiza cada 10 a 30 segundos).
 
 ## App Calendario (v0.5)
@@ -197,3 +198,43 @@ Cuatro aplicaciones independientes (se activan/desactivan en Aplicaciones): **Em
 - **Actualización**: al arrancar, los terceros marcados como empleado se convierten en empleados de la app (una vez por empresa).
 - **Pendiente**: planilla quincenal o catorcenal, reportes oficiales en formato SIE (INSS) y VET (DGI), feriados nacionales
   en el conteo de días, subsidios con pago parcial del empleador, préstamos con cuotas automáticas.
+
+## 10. Finanzas, Caja de resguardo, Documentos y pendientes contables (v0.5)
+
+**Finanzas** (`/finanzas/*`, API `/api/v1/finance`, permisos `finance.read` / `finance.write`):
+- *Análisis financiero*: razón corriente, prueba ácida, razón de efectivo, capital de trabajo, endeudamiento, pasivo/patrimonio,
+  márgenes bruto/operativo/neto, ROA, ROE, EBITDA, días de cobro/pago/inventario y rotación de activos, calculados del balance a la
+  fecha y del estado de resultados de los últimos 12 meses.
+- *Flujo de caja proyectado* semanal (4 a 52 semanas): saldo real de cuentas `asset_cash` + saldos de facturas abiertas por fecha de
+  vencimiento (vencidas en la semana 1) ± partidas planificadas (`cash_plan_items`, únicas o mensuales). Alerta de déficit.
+- *Créditos, préstamos e inversiones* (`fin_instruments`, `fin_movements`): cada desembolso, abono, pago de intereses, aporte, retiro o
+  rendimiento genera y contabiliza su asiento contra una caja/banco de la misma moneda. Validaciones: cupo disponible de la línea,
+  abonos/retiros no mayores al capital vigente. Cuentas por defecto: 21301000 Préstamos por pagar, 64101000 Intereses, 11507000
+  Inversiones temporales (creada por SyStra), 71101000 Intereses devengados.
+
+**Caja de resguardo** (`/boveda`, API `/api/v1/vaults`, permisos `vault.read/write/count/approve`):
+- Cada bóveda tiene su cuenta de efectivo (subcuenta 111060NN creada automáticamente o una existente). Saldo = saldo contable.
+- Ingresos/retiros contra caja o banco (asiento automático), fondos en custodia de terceros (pasivo 21406000 creado por SyStra),
+  tope asegurado con alerta, n.º de bolsa/sello.
+- Arqueo por denominaciones (billetes y monedas NIO/USD). **Control dual**: lo aprueba un usuario distinto de quien contó; al aprobar se
+  contabiliza la diferencia (sobrante 71104000, faltante 64109000 creada por SyStra).
+
+**Documentos** (`/documentos`, API `/api/v1/documents`, permisos `documents.read/write`): carpetas y subcarpetas, documentos con
+etiquetas, historial de versiones (archivo guardado en BD con huella SHA-256), solicitud de firmas a usuarios de la empresa con
+notificación, firma/rechazo que registra versión, huella, fecha e IP; un documento firmado no admite versiones ni se elimina (se archiva).
+Vista unificada de los adjuntos contables.
+
+**Pendientes contables cerrados**:
+- *Restaurar respaldo* (`POST /api/v1/backup/restore`, solo superadministrador): restaura el JSON como empresa nueva, con ids nuevos y
+  todas las referencias reasignadas. Los binarios (documentos, adjuntos) viajan en base64 desde esta versión.
+- *Declaración mensual DGI* (`/dgi`, API `/api/v1/dgi/monthly` y `/monthly/export`): IVA débito/crédito por código, retenciones IR
+  efectuadas en pagos del mes con detalle por proveedor, anticipo IR menos retenciones sufridas, retenciones municipales aparte, total a
+  pagar. Excel con hojas *Resumen DMI*, *VET Retenciones* (sin encabezados ni totales: A RUC 14, B nombre limpio, C ingreso, D INSS,
+  E fondo de pensiones, F base, G retenido, H alícuota, I renglón), *Detalle retenciones*, *Compras crédito IVA* y *Ventas débito IVA*.
+  Referencia: preguntas frecuentes VET de la DGI (dgi.gob.ni/FAQ/declaraciones_y_archivos_previ.htm).
+- *Factura en formato DGI* (`/dgi/configuracion`): n.º de autorización, serie, rango, imprenta/proveedor, régimen. Con rango configurado
+  cada factura de venta validada recibe `fiscal_number` correlativo; al agotarse el rango se bloquea la validación. La impresión muestra
+  contado/crédito, número fiscal, IVA desglosado y la autorización al pie (Disposición Técnica 09-2007).
+
+Datos demo (`services/demo_v05.py`): línea de crédito BAC, préstamo en US$, certificado de depósito, partidas planificadas, dos bóvedas
+con movimientos, custodia y arqueo aprobado con faltante, cuatro carpetas y cinco documentos PDF con firmas. Se eliminan con la demo.

@@ -33,5 +33,11 @@ export const STATE_LABELS: Record<string, [string, string]> = {
   fully_depreciated: ["Depreciado", "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200"],
   disposed: ["De baja", "bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300"],
   approved: ["Aprobado", "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"],
+  active: ["Vigente", "bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300"],
+  to_sign: ["En firma", "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"],
+  signed: ["Firmado", "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"],
+  rejected: ["Rechazado", "bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300"],
+  archived: ["Archivado", "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200"],
+  pending: ["Pendiente", "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"],
   reconciled: ["Conciliado", "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300"],
 };

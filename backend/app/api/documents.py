@@ -130,6 +130,18 @@ def delete_folder(fid: int, ctx: Ctx = Depends(require("documents.write"))):
     return {"ok": True}
 
 
+@router.get("/members")
+def members(ctx: Ctx = Depends(require("documents.read"))):
+    """Usuarios activos de la empresa que pueden ser firmantes."""
+    from ..models import UserCompany
+    out = []
+    for uc in ctx.db.scalars(select(UserCompany).where(UserCompany.company_id == ctx.company_id)):
+        u = ctx.db.get(User, uc.user_id)
+        if u and u.active:
+            out.append({"id": u.id, "full_name": u.full_name, "email": u.email, "role": uc.role.name})
+    return sorted(out, key=lambda x: x["full_name"])
+
+
 # ------------------------------------------------------------------ documentos
 @router.get("")
 def list_documents(folder_id: int | None = None, q: str | None = None, state: str | None = None, tag: str | None = None,

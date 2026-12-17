@@ -19,6 +19,10 @@ import Portal from "./pages/Portal";
 import AppsAdmin from "./pages/AppsAdmin";
 import Conversations from "./pages/Conversations";
 import CalendarPage from "./pages/Calendar";
+import { CashForecast, FinanceAnalysis, Instruments } from "./pages/Finance";
+import VaultPage from "./pages/Vault";
+import DocumentsPage from "./pages/Documents";
+import { DgiMonthly, DgiSettings } from "./pages/Dgi";
 import Profile from "./pages/Profile";
 import { DashboardsList, DashboardView } from "./pages/Dashboards";
 import { Outlet } from "react-router-dom";
@@ -48,6 +52,15 @@ export default function App() {
         <Route path="tableros/:id" element={<DashboardView />} />
         <Route path="conversaciones" element={<Conversations />} />
         <Route path="calendario" element={<CalendarPage />} />
+        <Route path="finanzas" element={<FinanceAnalysis />} />
+        <Route path="finanzas/analisis" element={<FinanceAnalysis />} />
+        <Route path="finanzas/flujo" element={<CashForecast />} />
+        <Route path="finanzas/creditos" element={<Instruments group="credit" />} />
+        <Route path="finanzas/inversiones" element={<Instruments group="investment" />} />
+        <Route path="boveda" element={<VaultPage />} />
+        <Route path="documentos" element={<DocumentsPage />} />
+        <Route path="dgi" element={<DgiMonthly />} />
+        <Route path="dgi/configuracion" element={<DgiSettings />} />
         <Route path="aplicaciones" element={<AppsAdmin />} />
         <Route path="perfil" element={<Profile />} />
         <Route path="catalogo" element={<Accounts />} />

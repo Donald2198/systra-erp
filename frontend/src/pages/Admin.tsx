@@ -308,10 +308,13 @@ export function CompanySettings() {
           <button className="btn-secondary" disabled={!!demo.data?.entries} onClick={() => setConfirm("load")}>Generar datos de demostración</button>
         </div> : <p className="text-sm text-slate-400">Requiere permiso de administración de datos demo.</p>}
       </div>}
-      {tab === "backup" && <div className="card max-w-3xl p-4">
-        <h3 className="font-semibold">Respaldo de la empresa</h3>
-        <p className="mb-3 mt-1 text-sm text-slate-500">Descarga un respaldo lógico completo (JSON) de todas las tablas de la empresa: catálogo, asientos, facturas, pagos, activos, presupuestos y bitácora. Para respaldos del servidor completo use <code>pg_dump</code> (ver documentación técnica). La restauración automática desde este archivo está pendiente para una próxima etapa.</p>
-        {can("settings.manage") ? <button className="btn-primary" onClick={() => api.download("/backup", undefined, "respaldo.json").catch(toast.error)}><Download size={15} /> Descargar respaldo</button> : <p className="text-sm text-slate-400">Requiere permiso de configuración.</p>}
+      {tab === "backup" && <div className="max-w-3xl space-y-4">
+        <div className="card p-4">
+          <h3 className="font-semibold">Respaldo de la empresa</h3>
+          <p className="mb-3 mt-1 text-sm text-slate-500">Descarga un respaldo lógico completo (JSON) de todas las tablas de la empresa: catálogo, asientos, facturas, pagos, activos, presupuestos, bóvedas, créditos, documentos (con sus archivos) y bitácora. Para respaldos del servidor completo use <code>pg_dump</code> (ver documentación técnica).</p>
+          {can("settings.manage") ? <button className="btn-primary" onClick={() => api.download("/backup", undefined, "respaldo.json").catch(toast.error)}><Download size={15} /> Descargar respaldo</button> : <p className="text-sm text-slate-400">Requiere permiso de configuración.</p>}
+        </div>
+        <RestoreBackup />
       </div>}
       <Confirm open={confirm === "purge"} danger title="Eliminar datos de demostración" text={`Se eliminarán definitivamente todos los registros DEMO de ${company?.name}. Esta acción no se puede deshacer.`} onClose={() => setConfirm("")} onConfirm={() => purge.mutate(undefined)} />
       <Confirm open={confirm === "load"} title="Generar datos de demostración" text="Se generarán dos años de operaciones ficticias (puede tardar unos segundos)." onClose={() => setConfirm("")} onConfirm={() => load.mutate(undefined)} />
@@ -325,6 +328,30 @@ export function CompanySettings() {
           <p className="text-xs text-slate-500 sm:col-span-2">La empresa se crea con diarios, impuestos de Nicaragua, ejercicio fiscal del año en curso y tipo de cambio oficial. Sus datos quedan aislados del resto de empresas.</p>
         </div>}
       </Modal>
+    </div>
+  );
+}
+
+function RestoreBackup() {
+  const { me, switchCompany, refresh } = useAuth();
+  const [file, setFile] = useState<File | null>(null);
+  const [name, setName] = useState("");
+  const [result, setResult] = useState<any>(null);
+  const run = useAction(() => { const fd = new FormData(); fd.append("file", file!); if (name) fd.append("name", name); return api.upload("/backup/restore", fd); },
+    { ok: (r) => `Respaldo restaurado como «${r.company_name}» (${r.total_rows} registros)`, onDone: async (r) => { setResult(r); setFile(null); await refresh(); } });
+  return (
+    <div className="card p-4">
+      <h3 className="font-semibold">Restaurar un respaldo</h3>
+      <p className="mb-3 mt-1 text-sm text-slate-500">El respaldo se restaura como una <b>empresa nueva</b>: no sobrescribe ni modifica la empresa actual. Revise la copia restaurada y, si todo está correcto, continúe trabajando en ella. Solo un superadministrador puede restaurar.</p>
+      {me?.is_superadmin ? <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Archivo de respaldo (.json)"><input type="file" accept=".json,application/json" className="input" onChange={(e) => setFile(e.target.files?.[0] || null)} /></Field>
+        <Field label="Nombre de la empresa restaurada (opcional)"><input className="input" value={name} placeholder="Nombre original + (restaurada)" onChange={(e) => setName(e.target.value)} /></Field>
+        <div className="sm:col-span-2"><button className="btn-primary" disabled={!file || run.isPending} onClick={() => run.mutate(undefined)}><Upload size={15} /> {run.isPending ? "Restaurando…" : "Restaurar como empresa nueva"}</button></div>
+      </div> : <p className="text-sm text-slate-400">Requiere ser superadministrador.</p>}
+      {result && <div className="mt-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-200">
+        <p>Empresa <b>{result.company_name}</b> creada con {result.total_rows} registros{result.unresolved_references ? ` (${result.unresolved_references} referencias sin resolver)` : ""}.</p>
+        <button className="btn-secondary btn-sm mt-2" onClick={() => switchCompany(result.company_id)}>Abrir la empresa restaurada</button>
+      </div>}
     </div>
   );
 }
