@@ -113,6 +113,14 @@ def init_db():
             ensure_company_apps(db, c)
         from .services.payroll import backfill_employees
         backfill_employees(db)
+        from .services import demo_v05
+        for c in db.scalars(select(Company).where(Company.is_demo.is_(True))):
+            try:
+                with db.begin_nested():
+                    if demo_v05.backfill(db, c):
+                        log.info("Datos demo de Finanzas, Caja de resguardo y Documentos agregados a %s", c.name)
+            except Exception:  # nunca impedir el arranque por datos de demostración
+                log.exception("No se pudieron agregar los datos demo v0.5 a %s", c.name)
         if not db.scalar(select(User).where(User.is_superadmin.is_(True))):
             admin = User(email=settings.admin_email, full_name="Superadministrador", is_superadmin=True,
                          password_hash=hash_password(settings.admin_password))

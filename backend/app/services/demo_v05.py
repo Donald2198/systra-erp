@@ -37,11 +37,11 @@ def _pdf(title: str, lines: list[str]) -> bytes:
     return bytes(out)
 
 
-def build(b) -> None:
+def build(b, min_date: date | None = None) -> None:
     """b: DemoBuilder (services/demo.py) ya ejecutado hasta los usuarios demo."""
     db, c, cid, today = b.db, b.c, b.cid, b.today
     users = {u.email.split("@")[0]: u for u in db.scalars(select(User).where(User.email.like("%@demo.systra.local")))}
-    year_start = date(today.year, 1, 1)
+    year_start = max(date(today.year, 1, 1), min_date or date(today.year, 1, 1))
     d = lambda days: max(year_start, today - timedelta(days=days))  # noqa: E731
     bac, avanz, caja = b.banks["11104004"], b.banks["11104002"], b.banks["11102001"]
 
@@ -146,3 +146,28 @@ def purge(db: Session, cid: int) -> None:
     db.execute(delete(FinMovement).where(FinMovement.company_id == cid, FinMovement.is_demo.is_(True)))
     db.execute(delete(FinInstrument).where(FinInstrument.company_id == cid, FinInstrument.is_demo.is_(True)))
     db.execute(delete(CashPlanItem).where(CashPlanItem.company_id == cid, CashPlanItem.is_demo.is_(True)))
+
+
+def backfill(db: Session, company) -> bool:
+    """Agrega estos datos demo a una empresa demo creada con una versión anterior (se ejecuta al iniciar).
+    Solo usa fechas de períodos abiertos; si algo no cuadra, no hace nada."""
+    from types import SimpleNamespace
+
+    from ..models import BankAccount, JournalEntry, Partner, Period
+    if db.scalar(select(FinInstrument.id).where(FinInstrument.company_id == company.id).limit(1)) or \
+            db.scalar(select(Vault.id).where(Vault.company_id == company.id).limit(1)):
+        return False
+    if not db.scalar(select(JournalEntry.id).where(JournalEntry.company_id == company.id, JournalEntry.is_demo.is_(True)).limit(1)):
+        return False
+    banks = {b.account.code: b for b in db.scalars(select(BankAccount).where(BankAccount.company_id == company.id, BankAccount.is_demo.is_(True)))}
+    customers = list(db.scalars(select(Partner).where(Partner.company_id == company.id, Partner.is_demo.is_(True), Partner.is_customer.is_(True)).order_by(Partner.id)))
+    if not customers or any(k not in banks for k in ("11104004", "11104002", "11102001", "11102002")):
+        return False
+    today = date.today()
+    first_open = db.scalar(select(Period.date_start).where(Period.company_id == company.id, Period.state == "open",
+                                                           Period.date_start >= date(today.year, 1, 1)).order_by(Period.date_start).limit(1))
+    if not first_open:
+        return False
+    b = SimpleNamespace(db=db, c=company, cid=company.id, today=today, banks=banks, customers=customers)
+    build(b, min_date=first_open)
+    return True
