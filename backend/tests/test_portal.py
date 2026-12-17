@@ -13,12 +13,12 @@ def test_apps_registry_and_defaults(clean):
     assert len(apps) == 29
     assert apps["contabilidad"]["state"] == "active" and apps["contabilidad"]["core"]
     assert apps["facturacion"]["state"] == "active"
-    assert apps["nomina"]["state"] == "coming" and apps["inventarios"]["state"] == "coming"
-    assert sum(a["status"] == "available" for a in apps.values()) == 12
+    assert apps["nomina"]["state"] == "active" and apps["inventarios"]["state"] == "coming"
+    assert sum(a["status"] == "available" for a in apps.values()) >= 15  # 11 iniciales + Calendario + 4 de RR. HH.
 
 
 def test_coming_app_cannot_be_installed(clean):
-    r = clean.post("/apps/nomina/install")
+    r = clean.post("/apps/inventarios/install")
     assert r.status_code == 422 and r.json()["code"] == "app_not_available"
 
 

@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="SYSTRA_", env_file=".env", extra="ignore")
 
     app_name: str = "SyStra ERP"
-    version: str = "0.4.0"
+    version: str = "0.5.0"
     # PostgreSQL en producción: postgresql+psycopg://user:pass@host:5432/systra
     database_url: str = f"sqlite:///{BASE_DIR / 'systra.db'}"
     secret_key: str = "CAMBIAR-ESTA-CLAVE-EN-PRODUCCION"

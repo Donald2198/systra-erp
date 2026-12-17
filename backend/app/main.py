@@ -12,6 +12,7 @@ from sqlalchemy import select
 from fastapi import Depends
 
 from .api import calendar as calendar_api
+from .api import hr as hr_api
 from .api import accounting, admin, apps as apps_api, assets, attachments, auth, banking, budgets, collab, dashboards, demo, invoices, partners, reports
 from .core.deps import require_app
 from .core import audit
@@ -65,6 +66,9 @@ for r in (auth, admin, accounting, partners, invoices, banking, assets, budgets,
     app.include_router(r.router, prefix=API, dependencies=deps)
 app.include_router(calendar_api.router, prefix=API)
 app.include_router(calendar_api.public_router, prefix=API)
+for _router, _code in ((hr_api.employees_router, "empleados"), (hr_api.payroll_router, "nomina"),
+                       (hr_api.attendance_router, "asistencias"), (hr_api.leaves_router, "vacaciones")):
+    app.include_router(_router, prefix=API, dependencies=[Depends(require_app(_code))])
 
 
 @app.get(f"{API}/health", tags=["Sistema"])
@@ -105,6 +109,8 @@ def init_db():
         from .services.apps import ensure_company_apps
         for c in db.scalars(select(Company)):
             ensure_company_apps(db, c)
+        from .services.payroll import backfill_employees
+        backfill_employees(db)
         if not db.scalar(select(User).where(User.is_superadmin.is_(True))):
             admin = User(email=settings.admin_email, full_name="Superadministrador", is_superadmin=True,
                          password_hash=hash_password(settings.admin_password))

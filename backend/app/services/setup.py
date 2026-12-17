@@ -6,7 +6,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..core.permissions import DEFAULT_ROLES
+from ..core.permissions import DEFAULT_ROLES, HR_PERMISSIONS
 from ..models import Account, Branch, Company, Currency, ExchangeRate, Journal, Role, Tax
 from . import catalog
 from .ledger import ensure_fiscal_year
@@ -77,6 +77,9 @@ def ensure_roles(db: Session):
             db.add(Role(code=code, name=r["name"], description=r["description"], permissions=r["permissions"], is_system=True))
         elif code == "superadmin":
             role.permissions = r["permissions"]
+        elif role.is_system and not set(role.permissions or []) & set(HR_PERMISSIONS):
+            # actualización v0.5: agrega los permisos de RR. HH. que el rol predefinido trae por defecto
+            role.permissions = list(role.permissions or []) + [p for p in r["permissions"] if p in HR_PERMISSIONS]
     db.flush()
 
 

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 current_actor: ContextVar[dict | None] = ContextVar("current_actor", default=None)
 
-_SKIP_MODELS = {"AuditLog", "JournalLine", "InvoiceLine", "BudgetLine", "DepreciationLine", "BankStatementLine", "PaymentAllocation"}
+_SKIP_MODELS = {"AuditLog", "JournalLine", "InvoiceLine", "BudgetLine", "DepreciationLine", "BankStatementLine", "PaymentAllocation", "Payslip", "Attendance"}
 _SKIP_FIELDS = {"updated_at", "created_at", "password_hash", "next_number", "last_login", "failed_logins", "locked_until"}
 
 

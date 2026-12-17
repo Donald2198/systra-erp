@@ -16,6 +16,8 @@ from ..models import (Dashboard, Message, Notification, Attachment, BankAccount,
                       Partner, Payment, PaymentAllocation, Period, Role, User, UserCompany)
 from . import assets as asset_svc
 from . import banking, closing, income_tax, invoicing, ledger, reports
+from . import payroll as payroll_svc
+from ..models.hr import Attendance, Department, Employee, Leave, PayrollRun, Payslip
 from .setup import OFFICIAL_RATE_USD, account_by_code, create_company
 
 DEMO_DOMAIN = "demo.systra.local"
@@ -42,11 +44,16 @@ SUPPLIERS = [  # nombre, tipo, días crédito, retenciones
     ("Lic. Mario Pérez - Asesoría Legal (DEMO)", "legal", 0, ["RET-IR-10"]),
     ("AutoNica Vehículos y Equipos (DEMO)", "assets", 30, ["RET-IR-2"]),
 ]
-EMPLOYEES = [  # nombre, cargo, salario, centro costo
-    ("Ana Lucía Morales (DEMO)", "Gerente General", 65000, "ADM"), ("Carlos Javier Ruiz (DEMO)", "Contador", 38000, "ADM"),
-    ("María José Castillo (DEMO)", "Auxiliar Contable", 20000, "ADM"), ("José Daniel Herrera (DEMO)", "Jefe de Bodega", 24000, "OPE"),
-    ("Luis Alberto Gómez (DEMO)", "Conductor", 15000, "OPE"), ("Karla Vanessa López (DEMO)", "Ejecutiva de Ventas", 22000, "VEN"),
-    ("Pedro Antonio Silva (DEMO)", "Vendedor", 18000, "VEN"), ("Sofía Isabel Rivas (DEMO)", "Cajera Sucursal León", 16000, "LEO"),
+EMPLOYEES = [  # nombre, cargo, salario, departamento/centro costo, fecha de ingreso
+    ("Ana Lucía Morales (DEMO)", "Gerente General", 65000, "ADM", date(2016, 2, 1)),
+    ("Carlos Javier Ruiz (DEMO)", "Contador", 38000, "ADM", date(2019, 5, 6)),
+    ("María José Castillo (DEMO)", "Auxiliar Contable", 20000, "ADM", date(2023, 3, 1)),
+    ("José Daniel Herrera (DEMO)", "Jefe de Bodega", 24000, "OPE", date(2020, 8, 17)),
+    ("Luis Alberto Gómez (DEMO)", "Conductor", 15000, "OPE", date(2022, 1, 10)),
+    ("Karla Vanessa López (DEMO)", "Ejecutiva de Ventas", 22000, "VEN", date(2021, 9, 1)),
+    ("Pedro Antonio Silva (DEMO)", "Vendedor", 18000, "VEN", date(2024, 6, 3)),
+    ("Sofía Isabel Rivas (DEMO)", "Cajera Sucursal León", 16000, "LEO", date(2024, 11, 4)),
+    ("Roberto Carlos Méndez (DEMO)", "Bodeguero", 14000, "OPE", date(2021, 3, 1)),
 ]
 ROLE_USERS = [("gerente_general", "gerente"), ("gerente_financiero", "finanzas"), ("contador", "contador"),
               ("auxiliar_contable", "auxiliar"), ("contralor", "contralor"), ("auditor", "auditor"), ("cajero", "cajero"),
@@ -120,10 +127,26 @@ class DemoBuilder:
                         email=f"facturacion{i}@proveedor-demo.ni", is_demo=True, notes=f"Retenciones habituales: {', '.join(wh) or 'ninguna'}")
             db.add(p)
             self.suppliers.setdefault(kind, []).append((p, wh))
-        for i, (name, job, sal, cc) in enumerate(EMPLOYEES, 1):
-            p = Partner(company_id=cid, code=f"E{i:04d}", name=name, ruc=f"001-0101{80 + i}-00{i:02d}A", person_type="natural",
+        depts = {}
+        for code, name, group in (("ADM", "Administración y finanzas", "611"), ("OPE", "Operaciones y bodega", "621"),
+                                  ("VEN", "Ventas Managua", "631"), ("LEO", "Sucursal León", "631")):
+            depts[code] = Department(company_id=cid, code=code, name=f"{name} (DEMO)", expense_group=group, cost_center_id=self.cc[code].id,
+                                     is_demo=True)
+            db.add(depts[code])
+        db.flush()
+        self.hr_employees = {}
+        for i, (name, job, sal, cc, hired) in enumerate(EMPLOYEES, 1):
+            ident = f"001-0101{80 + i}-00{i:02d}A"
+            p = Partner(company_id=cid, code=f"E{i:04d}", name=name, ruc=ident, person_type="natural",
                         is_employee=True, job_title=job, monthly_salary=Decimal(sal), notes=f"Centro de costo {cc}", is_demo=True)
             db.add(p)
+            db.flush()
+            e = Employee(company_id=cid, code=f"E{i:04d}", full_name=name, identification=ident, inss_number=f"{18000000 + i * 7919}",
+                         job_title=job, department_id=depts[cc].id, branch_id=leon.id if cc == "LEO" else None, hire_date=hired,
+                         monthly_salary=Decimal(sal), partner_id=p.id, email=f"empleado{i}@demo.systra.local", phone=f"8888-{1000 + i}",
+                         bank_name="BAC", bank_account=f"3601{i:05d}", gender="F" if name.split()[0].endswith("a") else "M", is_demo=True)
+            db.add(e)
+            self.hr_employees[e.code] = e
             self.employees.append((p, cc))
         db.flush()
 
@@ -351,38 +374,66 @@ class DemoBuilder:
         asset_svc.run_depreciation(self.db, self.cid, last, is_demo=True)
 
     def payroll(self, y, m, last):
-        acc = self.acc
-        sal_acc = {"ADM": "61101000", "OPE": "62101000", "VEN": "63101000", "LEO": "63101000"}
-        inss_acc = {"ADM": "61108000", "OPE": "62108000", "VEN": "63108000", "LEO": "63108000"}
-        inatec_acc = {"ADM": "61109000", "OPE": "62109000", "VEN": "63109000", "LEO": "63109000"}
-        prov = {"aguinaldo": ("61111000", "21604000"), "vacaciones": ("61112000", "21603000"), "indemnizacion": ("61113000", "21605000")}
-        lines, tot_inss_lab, tot_inss_pat, tot_inatec, tot_ir, tot_net = [], ZERO, ZERO, ZERO, ZERO, ZERO
-        for emp, cc in self.employees:
-            s = D(emp.monthly_salary)
-            inss_lab, inss_pat, inatec = money(s * Decimal("0.07")), money(s * Decimal("0.215")), money(s * Decimal("0.02"))
-            ir = _ir_laboral_mensual(s)
-            ccid = self.cc[cc].id
-            lines += [{"account_id": acc(sal_acc[cc]), "debit": s, "cost_center_id": ccid, "partner_id": emp.id, "description": f"Salario {emp.name}"},
-                      {"account_id": acc(inss_acc[cc]), "debit": inss_pat, "cost_center_id": ccid, "description": "INSS patronal 21.5%"},
-                      {"account_id": acc(inatec_acc[cc]), "debit": inatec, "cost_center_id": ccid, "description": "INATEC 2%"}]
-            for k, (exp, liab) in prov.items():
-                p = money(s * Decimal("0.0833"))
-                lines += [{"account_id": acc(exp.replace("611", {"ADM": "611", "OPE": "621", "VEN": "631", "LEO": "631"}[cc])), "debit": p,
-                           "cost_center_id": ccid, "description": f"Provisión {k}"},
-                          {"account_id": acc(liab), "credit": p, "partner_id": emp.id, "description": f"Provisión {k}"}]
-            tot_inss_lab += inss_lab
-            tot_inss_pat += inss_pat
-            tot_inatec += inatec
-            tot_ir += ir
-            tot_net += s - inss_lab - ir
-        lines += [{"account_id": acc("21601000"), "credit": tot_inss_lab + tot_inss_pat, "description": "INSS laboral + patronal"},
-                  {"account_id": acc("21602000"), "credit": tot_inatec, "description": "INATEC por pagar"},
-                  {"account_id": acc("21606000"), "credit": tot_net, "description": "Salarios netos por pagar"}]
-        if tot_ir:
-            lines.append({"account_id": acc("21502000"), "credit": tot_ir, "description": "IR rentas del trabajo retenido"})
-        self.entry(last, f"Planilla y cargas sociales {m:02d}/{y}", lines, "payroll")
-        self.entry(last, f"Pago de planilla {m:02d}/{y}", [{"account_id": acc("21606000"), "debit": tot_net},
-                                                          {"account_id": acc("11104004"), "credit": tot_net}], "bank")
+        """Planilla mensual calculada, contabilizada y pagada con el módulo de Nómina (mismo servicio que usa el usuario)."""
+        if (y, m) == (2025, 8):
+            self.settlement()
+        if last > self.today:
+            return
+        run = payroll_svc.create_run(self.db, self.c, run_type="monthly", year=y, month=m, is_demo=True)
+        for s in run.slips:  # comisiones de ventas y horas extra de bodega para mostrar entradas variables
+            if s.expense_group == "631":
+                s.commissions = money(Decimal(self.rnd.randint(15, 45)) * 100)
+            if s.employee.job_title in ("Jefe de Bodega", "Conductor") and not s.overtime_hours:
+                s.overtime_hours = Decimal(self.rnd.choice([0, 4, 6, 8, 12]))
+        payroll_svc.post_run(self.db, self.c, run)
+        payroll_svc.pay_run(self.db, self.c, run, self.banks["11104004"].id, last)
+        if m == 12:
+            ag = payroll_svc.create_run(self.db, self.c, run_type="aguinaldo", year=y, month=12, payment_date=date(y, 12, 10), is_demo=True)
+            payroll_svc.post_run(self.db, self.c, ag)
+            payroll_svc.pay_run(self.db, self.c, ag, self.banks["11104004"].id, date(y, 12, 10))
+
+    def settlement(self):
+        """Renuncia de un empleado en agosto 2025: liquidación final con vacaciones, aguinaldo e indemnización."""
+        emp = self.hr_employees["E0009"]
+        run = payroll_svc.create_run(self.db, self.c, run_type="settlement", year=2025, month=8, employee_id=emp.id,
+                                     termination_date=date(2025, 8, 15), termination_reason="resignation", is_demo=True)
+        payroll_svc.post_run(self.db, self.c, run)
+        payroll_svc.pay_run(self.db, self.c, run, self.banks["11104004"].id, date(2025, 8, 20))
+
+    def hr_leaves(self):
+        """Vacaciones gozadas, permisos, subsidio y solicitudes pendientes (antes de calcular las planillas)."""
+        y = self.today.year
+        leaves = [("E0002", "vacation", date(2025, 4, 14), date(2025, 4, 19), "approved", "Semana Santa"),
+                  ("E0004", "vacation", date(2025, 12, 22), date(2026, 1, 3), "approved", "Vacaciones de fin de año"),
+                  ("E0006", "paid", date(2025, 6, 9), date(2025, 6, 9), "approved", "Trámite personal"),
+                  ("E0005", "sick", date(2025, 10, 6), date(2025, 10, 8), "approved", "Subsidio INSS por enfermedad"),
+                  ("E0003", "vacation", self.today + timedelta(days=20), self.today + timedelta(days=26), "pending", "Viaje familiar"),
+                  ("E0007", "unpaid", self.today + timedelta(days=8), self.today + timedelta(days=8), "pending", "Asunto personal")]
+        for code, lt, d1, d2, st, reason in leaves:
+            self.db.add(Leave(company_id=self.cid, employee_id=self.hr_employees[code].id, leave_type=lt, date_from=d1, date_to=d2,
+                              days=payroll_svc.count_leave_days(d1, d2), reason=f"{reason} (DEMO)", state=st, is_demo=True))
+        self.db.flush()
+
+    def hr_activity(self):
+        """Asistencias de las últimas semanas, vacaciones gozadas y solicitudes pendientes."""
+        emps = [e for e in self.hr_employees.values() if e.state == "active"]
+        start = date(self.today.year, self.today.month, 1)  # mes en curso: aún no se ha pagado
+        d = start
+        while d <= self.today:
+            if d.weekday() < 6:
+                for e in emps:
+                    late = self.rnd.random() < 0.06
+                    absent = self.rnd.random() < 0.02
+                    cin = time(8, self.rnd.randint(10, 40)) if late else time(7, self.rnd.randint(45, 59))
+                    extra = self.rnd.choice([0, 0, 0, 0, 1, 2]) if e.job_title in ("Jefe de Bodega", "Conductor") else 0
+                    cout = time(17 + extra, self.rnd.randint(0, 20)) if d.weekday() < 5 else time(12, 0)
+                    worked, ot = (ZERO, ZERO) if absent else payroll_svc.compute_attendance(cin, cout, 9 if d.weekday() < 5 else 4)
+                    self.db.add(Attendance(company_id=self.cid, employee_id=e.id, date=d, check_in=None if absent else cin,
+                                           check_out=None if absent else cout, worked_hours=worked, overtime_hours=ot,
+                                           status="absent" if absent else ("late" if late else "present"), is_demo=True,
+                                           notes="Marcación biométrica (DEMO)"))
+            d += timedelta(days=1)
+        self.db.flush()
 
     def pay_taxes(self, y, m):
         """Día 15: pago de INSS, INATEC, IR retenido, retenciones, IVA y alcaldía del mes anterior."""
@@ -461,6 +512,7 @@ class DemoBuilder:
             self.db.add(ExchangeRate(company_id=self.cid, currency_code="USD", date=date(2025, 1, 1), rate=OFFICIAL_RATE_USD, source="BCN"))
         income_tax.ensure_accounts(self.db, self.cid)
         self.masters()
+        self.hr_leaves()
         self.opening()
         self.bills = []
         self.buy_assets()
@@ -477,6 +529,7 @@ class DemoBuilder:
                     FiscalYear.company_id == self.cid, FiscalYear.year == 2025)))
             y, m = (y + 1, 1) if m == 12 else (y, m + 1)
         self.budget_2026()
+        self.hr_activity()
         self.bank_statement()
         # Períodos cerrados hasta dos meses antes de hoy
         limit = date(self.today.year, self.today.month, 1) - timedelta(days=32)
@@ -548,7 +601,8 @@ def demo_status(db: Session, cid: int) -> dict:
 
     count = lambda m: db.scalar(select(func.count()).select_from(m).where(m.company_id == cid, m.is_demo.is_(True)))  # noqa
     return {"entries": count(JournalEntry), "invoices": count(Invoice), "payments": count(Payment), "partners": count(Partner),
-            "assets": count(FixedAsset), "bank_accounts": count(BankAccount), "budgets": count(Budget)}
+            "assets": count(FixedAsset), "bank_accounts": count(BankAccount), "budgets": count(Budget),
+            "employees": count(Employee), "payroll_runs": count(PayrollRun)}
 
 
 def load_demo(db: Session, company: Company, today: date | None = None):
@@ -596,6 +650,13 @@ def purge_demo(db: Session, company: Company) -> dict:
     bud_ids = select(Budget.id).where(Budget.company_id == cid, Budget.is_demo.is_(True))
     db.execute(delete(BudgetLine).where(BudgetLine.budget_id.in_(bud_ids)))
     db.execute(delete(Budget).where(Budget.company_id == cid, Budget.is_demo.is_(True)))
+    run_ids = select(PayrollRun.id).where(PayrollRun.company_id == cid, PayrollRun.is_demo.is_(True))
+    db.execute(delete(Payslip).where(Payslip.run_id.in_(run_ids)))
+    db.execute(delete(PayrollRun).where(PayrollRun.company_id == cid, PayrollRun.is_demo.is_(True)))
+    db.execute(delete(Attendance).where(Attendance.company_id == cid, Attendance.is_demo.is_(True)))
+    db.execute(delete(Leave).where(Leave.company_id == cid, Leave.is_demo.is_(True)))
+    db.execute(delete(Employee).where(Employee.company_id == cid, Employee.is_demo.is_(True)))
+    db.execute(delete(Department).where(Department.company_id == cid, Department.is_demo.is_(True)))
     db.execute(update(JournalEntry).where(JournalEntry.company_id == cid).values(reversed_entry_id=None, reversal_of_id=None)
                .where(JournalEntry.is_demo.is_(True)))
     db.execute(delete(JournalLine).where(JournalLine.entry_id.in_(demo_entries)))
