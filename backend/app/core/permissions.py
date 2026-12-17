@@ -1,0 +1,88 @@
+"""Catálogo de permisos y roles predefinidos (editables desde Administración > Roles)."""
+
+PERMISSIONS: dict[str, str] = {
+    "dashboard.read": "Ver panel principal",
+    "accounts.read": "Ver catálogo de cuentas",
+    "accounts.write": "Crear/editar cuentas contables",
+    "entries.read": "Ver asientos contables",
+    "entries.write": "Crear/editar asientos en borrador",
+    "entries.post": "Contabilizar (asentar) asientos",
+    "entries.reverse": "Revertir/anular asientos contabilizados",
+    "reports.read": "Ver reportes financieros",
+    "partners.read": "Ver clientes, proveedores y empleados",
+    "partners.write": "Crear/editar terceros",
+    "invoices.read": "Ver facturas de venta y compra",
+    "invoices.write": "Crear/editar facturas en borrador",
+    "invoices.post": "Validar/anular facturas",
+    "payments.read": "Ver cobros y pagos",
+    "payments.write": "Registrar cobros y pagos",
+    "bank.read": "Ver cajas y bancos",
+    "bank.write": "Configurar cajas/bancos e importar estados de cuenta",
+    "bank.reconcile": "Conciliar cuentas bancarias",
+    "assets.read": "Ver activos fijos",
+    "assets.write": "Registrar activos fijos",
+    "assets.depreciate": "Generar depreciaciones",
+    "budgets.read": "Ver presupuestos",
+    "budgets.write": "Crear/editar presupuestos",
+    "costcenters.write": "Administrar centros de costos",
+    "taxes.read": "Ver impuestos",
+    "taxes.write": "Configurar impuestos y retenciones",
+    "currency.write": "Registrar tipos de cambio y diferencial cambiario",
+    "periods.manage": "Cerrar períodos y ejercicios",
+    "periods.reopen": "Reabrir períodos cerrados",
+    "attachments.write": "Adjuntar/eliminar documentos",
+    "data.import": "Importar datos desde Excel",
+    "data.export": "Exportar datos a Excel",
+    "audit.read": "Ver bitácora de auditoría",
+    "users.manage": "Administrar usuarios y roles",
+    "settings.manage": "Configurar empresa, sucursales y respaldos",
+    "demo.manage": "Cargar/eliminar datos de demostración",
+    "apps.manage": "Instalar, activar, desactivar y configurar aplicaciones",
+}
+
+_READ = [p for p in PERMISSIONS if p.endswith(".read")]
+_ALL = list(PERMISSIONS)
+
+DEFAULT_ROLES: dict[str, dict] = {
+    "superadmin": {"name": "Superadministrador", "description": "Acceso total al sistema", "permissions": _ALL},
+    "gerente_general": {
+        "name": "Gerente general",
+        "description": "Consulta total, aprobación de documentos y cierres",
+        "permissions": _READ + ["entries.post", "invoices.post", "periods.manage", "data.export", "audit.read", "budgets.write"],
+    },
+    "gerente_financiero": {
+        "name": "Gerente financiero",
+        "description": "Gestión financiera completa, cierres y reapertura de períodos",
+        "permissions": [p for p in _ALL if p not in ("users.manage", "demo.manage")],
+    },
+    "contador": {
+        "name": "Contador",
+        "description": "Operación contable completa, sin reabrir períodos ni administrar usuarios",
+        "permissions": [p for p in _ALL if p not in ("users.manage", "demo.manage", "periods.reopen", "settings.manage", "apps.manage")],
+    },
+    "auxiliar_contable": {
+        "name": "Auxiliar contable",
+        "description": "Registra borradores; no contabiliza ni cierra",
+        "permissions": _READ + ["entries.write", "partners.write", "invoices.write", "payments.write", "attachments.write", "data.export"],
+    },
+    "contralor": {
+        "name": "Contralor",
+        "description": "Supervisión, revisión y reversión de operaciones",
+        "permissions": _READ + ["entries.reverse", "audit.read", "data.export", "periods.manage"],
+    },
+    "auditor": {
+        "name": "Auditor",
+        "description": "Solo lectura con acceso a bitácora y exportaciones",
+        "permissions": _READ + ["audit.read", "data.export"],
+    },
+    "cajero": {
+        "name": "Cajero",
+        "description": "Cobros y pagos en caja/banco",
+        "permissions": ["dashboard.read", "partners.read", "invoices.read", "payments.read", "payments.write", "bank.read", "attachments.write"],
+    },
+    "consulta": {
+        "name": "Usuario de consulta",
+        "description": "Solo consulta de panel y reportes",
+        "permissions": ["dashboard.read", "reports.read", "accounts.read"],
+    },
+}

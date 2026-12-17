@@ -1,0 +1,34 @@
+# Despliegue en Render (Blueprint): https://render.com/docs/blueprint-spec
+# Crea la base PostgreSQL y el servicio web de SyStra ERP. Las contraseñas se piden al desplegar.
+databases:
+  - name: systra-db
+    plan: free
+    databaseName: systra
+    user: systra
+
+services:
+  - type: web
+    name: systra-erp
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: SYSTRA_DATABASE_URL
+        fromDatabase:
+          name: systra-db
+          property: connectionString
+      - key: SYSTRA_SECRET_KEY
+        generateValue: true
+      - key: SYSTRA_LOAD_DEMO_ON_INIT
+        value: "true"
+      - key: SYSTRA_ADMIN_EMAIL
+        value: admin@systra.local
+      - key: SYSTRA_ADMIN_PASSWORD
+        sync: false
+      - key: SYSTRA_ACCOUNTANT_EMAIL
+        value: contador@systra.local
+      - key: SYSTRA_ACCOUNTANT_PASSWORD
+        sync: false
+      - key: SYSTRA_DEMO_PASSWORD
+        sync: false

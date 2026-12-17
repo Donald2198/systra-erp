@@ -1,0 +1,81 @@
+import { useQuery } from "@tanstack/react-query";
+import { ArrowLeft, Printer } from "lucide-react";
+import { useEffect } from "react";
+import { Link, useParams } from "react-router-dom";
+import { api } from "../lib/api";
+import { fdate, money, num } from "../lib/format";
+import { useCompany } from "../lib/hooks";
+import { Spinner } from "../components/ui";
+
+const TITLES: Record<string, string> = { out_invoice: "FACTURA", out_refund: "NOTA DE CRÉDITO", in_invoice: "FACTURA DE PROVEEDOR (REGISTRO)", in_refund: "NOTA DE CRÉDITO DE PROVEEDOR" };
+
+/** Vista imprimible de una factura (usar "Imprimir" → "Guardar como PDF" del navegador). */
+export default function InvoicePrint() {
+  const { id } = useParams();
+  const q = useQuery({ queryKey: ["invoice", id], queryFn: () => api.get<any>(`/invoices/${id}`) });
+  const c = useCompany();
+  const taxes = useQuery({ queryKey: ["taxes"], queryFn: () => api.get<any[]>("/taxes") });
+  useEffect(() => { document.title = q.data ? `${q.data.number || "Borrador"} — ${q.data.partner_name}` : "Factura"; }, [q.data]);
+  if (q.isLoading || c.isLoading) return <Spinner />;
+  const d = q.data, co = c.data;
+  if (!d) return <p className="p-6">Factura no encontrada.</p>;
+  const cur = d.currency_code;
+  const taxName = (code: string) => taxes.data?.find((t) => t.code === code)?.name || code;
+  const branch = co?.branches?.find((b: any) => b.id === d.branch_id);
+  return (
+    <div className="min-h-screen bg-slate-100 py-6 print:bg-white print:py-0">
+      <div className="mx-auto mb-4 flex max-w-[210mm] items-center gap-2 px-2 print:hidden">
+        <Link to={`/facturas/${d.id}`} className="btn-secondary"><ArrowLeft size={15} /> Volver</Link>
+        <button className="btn-primary ml-auto" onClick={() => window.print()}><Printer size={15} /> Imprimir / Guardar PDF</button>
+      </div>
+      <div className="mx-auto max-w-[210mm] bg-white p-10 text-[13px] text-slate-800 shadow print:max-w-none print:p-0 print:shadow-none">
+        {d.state === "draft" && <p className="mb-4 rounded border border-amber-300 bg-amber-50 p-2 text-center font-semibold text-amber-800">BORRADOR — SIN VALIDEZ</p>}
+        {d.state === "cancelled" && <p className="mb-4 rounded border border-rose-300 bg-rose-50 p-2 text-center font-semibold text-rose-800">ANULADA</p>}
+        <div className="flex items-start justify-between gap-6 border-b-2 border-slate-800 pb-4">
+          <div>
+            <h1 className="text-xl font-bold">{co?.legal_name || co?.name}</h1>
+            <p>RUC: {co?.ruc}</p>
+            <p>{co?.address}</p>
+            <p>{[co?.phone, co?.email].filter(Boolean).join(" · ")}</p>
+            {branch && <p>Sucursal: {branch.name}</p>}
+          </div>
+          <div className="text-right">
+            <h2 className="text-lg font-bold">{TITLES[d.move_type] || d.type_label}</h2>
+            <p className="text-base font-semibold">N.º {d.number || "—"}</p>
+            {d.supplier_reference && <p>Ref. proveedor: {d.supplier_reference}</p>}
+            <p>Fecha: {fdate(d.date)}</p>
+            <p>Vence: {fdate(d.due_date)}</p>
+            <p>Moneda: {cur === "USD" ? "Dólares (US$)" : "Córdobas (C$)"}{cur !== "NIO" && ` · TC ${num(d.exchange_rate)}`}</p>
+          </div>
+        </div>
+        <div className="my-4 grid grid-cols-2 gap-4">
+          <div><p className="text-xs uppercase text-slate-500">{d.move_type.startsWith("out") ? "Cliente" : "Proveedor"}</p>
+            <p className="font-semibold">{d.partner_name}</p><p>RUC: {d.partner_ruc || "—"}</p></div>
+          <div className="text-right">{d.withholding_codes?.length > 0 && <><p className="text-xs uppercase text-slate-500">Retenciones aplicables</p>{d.withholding_codes.map((w: string) => <p key={w}>{taxName(w)}</p>)}</>}</div>
+        </div>
+        <table className="w-full border-collapse">
+          <thead><tr className="border-y border-slate-400 bg-slate-100 text-left text-xs uppercase print:bg-transparent">
+            <th className="py-1.5 pl-1">Descripción</th><th className="text-right">Cant.</th><th className="text-right">Precio unit.</th><th className="text-right">Desc. %</th><th className="text-right">Impuesto</th><th className="pr-1 text-right">Subtotal</th></tr></thead>
+          <tbody>{d.lines.map((l: any) => (
+            <tr key={l.id} className="border-b border-slate-200 align-top">
+              <td className="py-1.5 pl-1">{l.description}</td><td className="text-right">{num(l.quantity)}</td><td className="text-right">{num(l.unit_price)}</td>
+              <td className="text-right">{Number(l.discount_pct) ? num(l.discount_pct) : ""}</td><td className="text-right text-xs">{l.tax_codes.join(", ")}</td>
+              <td className="pr-1 text-right tabular-nums">{num(l.subtotal)}</td></tr>))}</tbody>
+        </table>
+        <div className="mt-4 flex justify-end">
+          <dl className="w-72">
+            <div className="flex justify-between py-0.5"><dt>Subtotal</dt><dd className="tabular-nums">{money(d.amount_untaxed, cur)}</dd></div>
+            <div className="flex justify-between py-0.5"><dt>IVA</dt><dd className="tabular-nums">{money(d.amount_tax, cur)}</dd></div>
+            <div className="mt-1 flex justify-between border-t-2 border-slate-800 pt-1 text-base font-bold"><dt>TOTAL</dt><dd className="tabular-nums">{money(d.amount_total, cur)}</dd></div>
+            {d.state === "posted" && <div className="flex justify-between py-0.5 text-slate-600"><dt>Saldo pendiente</dt><dd className="tabular-nums">{money(d.amount_residual, cur)}</dd></div>}
+          </dl>
+        </div>
+        {d.notes && <p className="mt-6 whitespace-pre-line border-t border-slate-200 pt-2"><span className="font-semibold">Notas: </span>{d.notes}</p>}
+        <div className="mt-16 grid grid-cols-2 gap-16 text-center text-xs">
+          <div className="border-t border-slate-500 pt-1">Elaborado por</div><div className="border-t border-slate-500 pt-1">Recibido conforme</div>
+        </div>
+        <p className="mt-8 text-center text-[10px] text-slate-400">Documento generado por SyStra ERP. Representación impresa de uso interno; no sustituye la factura autorizada por la DGI.</p>
+      </div>
+    </div>
+  );
+}

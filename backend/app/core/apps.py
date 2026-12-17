@@ -1,0 +1,90 @@
+"""Registro de aplicaciones (módulos) de SyStra ERP.
+
+status:
+  available -> construida; puede instalarse, activarse y desactivarse por empresa.
+  coming    -> planificada; aparece en el portal como "Próximamente" y NO puede instalarse.
+core: no se puede desactivar (otras aplicaciones dependen de ella o es parte del sistema).
+perms: el usuario ve la app si su rol tiene AL MENOS uno de estos permisos (lista vacía = todos los usuarios).
+"""
+
+CATEGORIES = {
+    "finanzas": "Finanzas y contabilidad",
+    "ventas": "Ventas y clientes",
+    "operaciones": "Compras, inventario y operaciones",
+    "rrhh": "Recursos humanos",
+    "productividad": "Productividad",
+    "sistema": "Sistema",
+}
+
+APPS: list[dict] = [
+    # ---------------------------------------------------------------- finanzas
+    dict(code="contabilidad", name="Contabilidad", category="finanzas", status="available", core=True, depends=[],
+         perms=["accounts.read", "entries.read", "reports.read"],
+         description="Catálogo de cuentas, asientos, libros, estados financieros, impuestos, monedas y cierres."),
+    dict(code="finanzas", name="Finanzas", category="finanzas", status="coming", core=False, depends=["contabilidad"], perms=[],
+         description="Análisis financiero, proyecciones de flujo de caja, líneas de crédito e inversiones."),
+    dict(code="tesoreria", name="Tesorería", category="finanzas", status="available", core=False, depends=["contabilidad", "facturacion"],
+         perms=["bank.read", "payments.read"],
+         description="Cajas y bancos, cobros, pagos, estados de cuenta y conciliación bancaria."),
+    dict(code="facturacion", name="Facturación", category="finanzas", status="available", core=False, depends=["contabilidad", "contactos"],
+         perms=["invoices.read"],
+         description="Facturas de venta y compra, notas de crédito, retenciones, cuentas por cobrar y por pagar."),
+    dict(code="activos", name="Activos fijos", category="finanzas", status="available", core=False, depends=["contabilidad"],
+         perms=["assets.read"], description="Registro de activos, depreciación mensual automática y bajas."),
+    dict(code="presupuestos", name="Presupuestos", category="finanzas", status="available", core=False, depends=["contabilidad"],
+         perms=["budgets.read"], description="Presupuestos por cuenta y centro de costo, comparación contra lo real."),
+    dict(code="caja_resguardo", name="Caja de resguardo", category="finanzas", status="coming", core=False, depends=["tesoreria"], perms=[],
+         description="Control de bóveda, arqueos y fondos en custodia."),
+    # ---------------------------------------------------------------- ventas
+    dict(code="ventas", name="Ventas", category="ventas", status="coming", core=False, depends=["facturacion"], perms=[],
+         description="Cotizaciones, pedidos de venta, listas de precios y comisiones."),
+    dict(code="pos", name="Punto de venta", category="ventas", status="coming", core=False, depends=["facturacion"], perms=[],
+         description="Ventas de mostrador, arqueo de caja y tickets."),
+    dict(code="contactos", name="Contactos", category="ventas", status="available", core=False, depends=[],
+         perms=["partners.read"], description="Clientes, proveedores y empleados con sus datos fiscales y de crédito."),
+    dict(code="crm", name="CRM", category="ventas", status="coming", core=False, depends=["contactos"], perms=[],
+         description="Oportunidades, embudo de ventas y seguimiento de clientes."),
+    # ---------------------------------------------------------------- operaciones
+    dict(code="compras", name="Compras", category="operaciones", status="coming", core=False, depends=["facturacion"], perms=[],
+         description="Solicitudes y órdenes de compra, recepción de mercadería."),
+    dict(code="control_compras", name="Control de compras", category="operaciones", status="coming", core=False, depends=["compras"], perms=[],
+         description="Aprobaciones, límites por comprador y comparación de cotizaciones."),
+    dict(code="inventarios", name="Inventarios", category="operaciones", status="coming", core=False, depends=["contabilidad"], perms=[],
+         description="Bodegas, kardex, costo promedio y ajustes de inventario."),
+    dict(code="codigo_barras", name="Código de barras", category="operaciones", status="coming", core=False, depends=["inventarios"], perms=[],
+         description="Lectura y emisión de códigos de barras para productos y operaciones."),
+    dict(code="lotes", name="Lotes y vencimientos", category="operaciones", status="coming", core=False, depends=["inventarios"], perms=[],
+         description="Trazabilidad por lote y alertas de vencimiento."),
+    dict(code="logistica", name="Logística", category="operaciones", status="coming", core=False, depends=["inventarios"], perms=[],
+         description="Rutas de entrega, despachos y flota."),
+    dict(code="produccion", name="Producción", category="operaciones", status="coming", core=False, depends=["inventarios"], perms=[],
+         description="Listas de materiales, órdenes de producción y costeo."),
+    # ---------------------------------------------------------------- rrhh
+    dict(code="empleados", name="Empleados", category="rrhh", status="coming", core=False, depends=["contactos"], perms=[],
+         description="Expedientes, contratos y estructura organizativa."),
+    dict(code="nomina", name="Nómina", category="rrhh", status="coming", core=False, depends=["empleados", "contabilidad"], perms=[],
+         description="Planillas con INSS, INATEC e IR salarial, colillas y provisiones."),
+    dict(code="asistencias", name="Asistencias", category="rrhh", status="coming", core=False, depends=["empleados"], perms=[],
+         description="Marcaciones, horarios y horas extra."),
+    dict(code="vacaciones", name="Vacaciones y permisos", category="rrhh", status="coming", core=False, depends=["empleados"], perms=[],
+         description="Solicitudes, aprobaciones y saldos de vacaciones."),
+    # ---------------------------------------------------------------- productividad
+    dict(code="conversaciones", name="Conversaciones", category="productividad", status="available", core=False, depends=[], perms=[],
+         description="Mensajería interna entre los usuarios de la empresa."),
+    dict(code="calendario", name="Calendario", category="productividad", status="coming", core=False, depends=[], perms=[],
+         description="Agenda compartida, reuniones y vencimientos."),
+    dict(code="tableros", name="Tableros e indicadores", category="productividad", status="available", core=False, depends=["contabilidad"],
+         perms=["dashboard.read"], description="Indicadores financieros en tiempo real calculados desde la contabilidad."),
+    dict(code="documentos", name="Documentos", category="productividad", status="coming", core=False, depends=[], perms=[],
+         description="Gestor documental con carpetas, versiones y firmas."),
+    # ---------------------------------------------------------------- sistema
+    dict(code="auditoria", name="Auditoría", category="sistema", status="available", core=False, depends=[], perms=["audit.read"],
+         description="Bitácora de cambios, accesos y operaciones sensibles."),
+    dict(code="aplicaciones", name="Aplicaciones", category="sistema", status="available", core=True, depends=[], perms=["apps.manage"],
+         description="Instalar, activar, desactivar y configurar los módulos de la empresa."),
+    dict(code="ajustes", name="Ajustes", category="sistema", status="available", core=True, depends=[],
+         perms=["settings.manage", "users.manage", "data.import", "data.export", "demo.manage"],
+         description="Empresa, sucursales, usuarios y roles, importación, respaldos y datos de demostración."),
+]
+
+APP_BY_CODE = {a["code"]: a for a in APPS}
