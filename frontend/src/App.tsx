@@ -18,6 +18,7 @@ import Partners from "./pages/Partners";
 import Portal from "./pages/Portal";
 import AppsAdmin from "./pages/AppsAdmin";
 import Conversations from "./pages/Conversations";
+import CalendarPage from "./pages/Calendar";
 import Profile from "./pages/Profile";
 import { DashboardsList, DashboardView } from "./pages/Dashboards";
 import { Outlet } from "react-router-dom";
@@ -44,6 +45,7 @@ export default function App() {
         <Route path="tableros" element={<DashboardsList />} />
         <Route path="tableros/:id" element={<DashboardView />} />
         <Route path="conversaciones" element={<Conversations />} />
+        <Route path="calendario" element={<CalendarPage />} />
         <Route path="aplicaciones" element={<AppsAdmin />} />
         <Route path="perfil" element={<Profile />} />
         <Route path="catalogo" element={<Accounts />} />

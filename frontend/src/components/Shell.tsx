@@ -5,6 +5,7 @@ import { APP_UI, appForPath, flatItems, rememberApp, SYSTEM_PAGES, useApps } fro
 import { useAuth } from "../lib/auth";
 import { Spinner } from "./ui";
 import TopBar from "./TopBar";
+import { CalendarAlerts } from "../pages/Calendar";
 
 export function DemoBanner() {
   const { company } = useAuth();
@@ -16,7 +17,7 @@ export function DemoBanner() {
 /** Entorno de trabajo de una aplicación: barra superior con los menús propios de la app y botón de regreso al portal. */
 export default function Shell() {
   const loc = useLocation();
-  const { enabled, isLoading } = useApps();
+  const { enabled, isLoading, isOn } = useApps();
   const code = appForPath(loc.pathname, enabled.map((a) => a.code));
   const system = SYSTEM_PAGES[loc.pathname];
   const { can } = useAuth();
@@ -29,6 +30,7 @@ export default function Shell() {
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
       <TopBar appCode={code} title={system?.label} />
       <DemoBanner />
+      {isOn("calendario") && <CalendarAlerts />}
       <main key={code || loc.pathname} className="page-in mx-auto max-w-[1600px] p-3 sm:p-6">
         {isLoading ? <Spinner /> : (code || system) && allowed ? <Outlet /> : (
           <div className="mx-auto mt-16 max-w-md card p-8 text-center">

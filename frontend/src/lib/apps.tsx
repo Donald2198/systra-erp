@@ -90,6 +90,7 @@ export const APP_UI: Record<string, AppUi> = {
       { label: "Panel financiero", path: "/tablero", perm: "dashboard.read" },
     ],
   },
+  calendario: { icon: CalendarDays, from: "#dc2626", to: "#f87171", home: "/calendario", menus: [{ label: "Calendario", path: "/calendario" }] },
   conversaciones: { icon: MessagesSquare, from: "#059669", to: "#34d399", home: "/conversaciones", menus: [{ label: "Mensajes", path: "/conversaciones" }] },
   auditoria: { icon: ShieldCheck, from: "#334155", to: "#64748b", home: "/auditoria", menus: [{ label: "Bitácora", path: "/auditoria", perm: "audit.read" }] },
   aplicaciones: { icon: LayoutGrid, from: "#1e2e89", to: "#3b65f5", home: "/aplicaciones", menus: [{ label: "Administrar aplicaciones", path: "/aplicaciones", perm: "apps.manage" }] },
@@ -118,7 +119,6 @@ export const APP_UI: Record<string, AppUi> = {
   vacaciones: { icon: CalendarCheck2, from: "#0891b2", to: "#67e8f9" },
   logistica: { icon: Truck, from: "#7c2d12", to: "#ea580c" },
   produccion: { icon: Factory, from: "#57534e", to: "#a8a29e" },
-  calendario: { icon: CalendarDays, from: "#dc2626", to: "#f87171" },
   documentos: { icon: FileText, from: "#2563eb", to: "#93c5fd" },
 };
 
