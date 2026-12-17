@@ -144,7 +144,8 @@ class DemoBuilder:
             e = Employee(company_id=cid, code=f"E{i:04d}", full_name=name, identification=ident, inss_number=f"{18000000 + i * 7919}",
                          job_title=job, department_id=depts[cc].id, branch_id=leon.id if cc == "LEO" else None, hire_date=hired,
                          monthly_salary=Decimal(sal), partner_id=p.id, email=f"empleado{i}@demo.systra.local", phone=f"8888-{1000 + i}",
-                         bank_name="BAC", bank_account=f"3601{i:05d}", gender="F" if name.split()[0].endswith("a") else "M", is_demo=True)
+                         bank_name="BAC", bank_account=f"3601{i:05d}", vacation_opening_date=date(2025, 1, 1),
+                         vacation_opening_days=Decimal(self.rnd.randint(4, 15)) if hired < date(2024, 7, 1) else Decimal(0), gender="F" if name.split()[0].endswith("a") else "M", is_demo=True)
             db.add(e)
             self.hr_employees[e.code] = e
             self.employees.append((p, cc))
@@ -427,7 +428,7 @@ class DemoBuilder:
                     cin = time(8, self.rnd.randint(10, 40)) if late else time(7, self.rnd.randint(45, 59))
                     extra = self.rnd.choice([0, 0, 0, 0, 1, 2]) if e.job_title in ("Jefe de Bodega", "Conductor") else 0
                     cout = time(17 + extra, self.rnd.randint(0, 20)) if d.weekday() < 5 else time(12, 0)
-                    worked, ot = (ZERO, ZERO) if absent else payroll_svc.compute_attendance(cin, cout, 9 if d.weekday() < 5 else 4)
+                    worked, ot = (ZERO, ZERO) if absent else payroll_svc.compute_attendance(cin, cout, 8 if d.weekday() < 5 else 4)
                     self.db.add(Attendance(company_id=self.cid, employee_id=e.id, date=d, check_in=None if absent else cin,
                                            check_out=None if absent else cout, worked_hours=worked, overtime_hours=ot,
                                            status="absent" if absent else ("late" if late else "present"), is_demo=True,

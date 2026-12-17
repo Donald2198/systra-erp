@@ -23,6 +23,7 @@ import Profile from "./pages/Profile";
 import { DashboardsList, DashboardView } from "./pages/Dashboards";
 import { Outlet } from "react-router-dom";
 import Payments from "./pages/Payments";
+import { AttendancePage, DepartmentsPage, EmployeesPage, LeavesPage, PayrollRunView, PayrollRuns, PayrollSettings, PayslipPrint } from "./pages/HR";
 import { BalanceSheet, CashFlow, GeneralLedger, IncomeStatement, JournalBook, TaxSummary, TrialBalance } from "./pages/Reports";
 
 function Protected() {
@@ -40,6 +41,7 @@ export default function App() {
       <Route element={<Protected />}>
         <Route index element={<Portal />} />
         <Route path="facturas/:id/imprimir" element={<InvoicePrint />} />
+        <Route path="nomina/colilla/:id" element={<PayslipPrint />} />
         <Route element={<Shell />}>
         <Route path="tablero" element={<Dashboard />} />
         <Route path="tableros" element={<DashboardsList />} />
@@ -80,6 +82,13 @@ export default function App() {
         <Route path="auditoria" element={<Audit />} />
         <Route path="importar" element={<ImportExport />} />
         <Route path="empresa" element={<CompanySettings />} />
+        <Route path="empleados" element={<EmployeesPage />} />
+        <Route path="departamentos" element={<DepartmentsPage />} />
+        <Route path="nomina" element={<PayrollRuns />} />
+        <Route path="nomina/:id" element={<PayrollRunView />} />
+        <Route path="nomina-config" element={<PayrollSettings />} />
+        <Route path="asistencias" element={<AttendancePage />} />
+        <Route path="vacaciones" element={<LeavesPage />} />
         <Route path="*" element={<Navigate to="/" />} />
         </Route>
       </Route>

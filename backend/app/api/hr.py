@@ -22,7 +22,7 @@ payroll_router = APIRouter(prefix="/payroll", tags=["Nómina"])
 attendance_router = APIRouter(prefix="/attendance", tags=["Asistencias"])
 leaves_router = APIRouter(prefix="/leaves", tags=["Vacaciones y permisos"])
 
-SALARY_FIELDS = {"monthly_salary", "bank_account", "bank_name", "vacation_opening_days"}
+SALARY_FIELDS = {"monthly_salary", "bank_account", "bank_name", "vacation_opening_days", "vacation_opening_date"}
 
 
 def _get(ctx: Ctx, model, oid, label):
@@ -68,6 +68,7 @@ class EmployeeIn(BaseModel):
     bank_name: str | None = None
     bank_account: str | None = None
     vacation_opening_days: Decimal = Decimal(0)
+    vacation_opening_date: date | None = None
     notes: str | None = None
 
 
@@ -525,7 +526,7 @@ def _save_attendance(ctx: Ctx, data: AttendanceIn) -> Attendance:
     if locked:
         raise BusinessError(f"Ese día ya se pagó en la planilla {locked}; no se puede modificar la asistencia")
     cfg = svc.config(ctx.company)
-    worked, ot = svc.compute_attendance(data.check_in, data.check_out, cfg["hours_per_day"])
+    worked, ot = svc.compute_attendance(data.check_in, data.check_out, cfg["hours_per_day"], cfg.get("break_hours", 1))
     if data.overtime_hours is not None:
         ot = money(data.overtime_hours)
     a = ctx.db.scalar(select(Attendance).where(Attendance.employee_id == e.id, Attendance.date == data.date))

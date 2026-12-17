@@ -124,12 +124,12 @@ def test_attendance_overtime_feeds_payroll(hr):
     e = _emp(hr, "Luis Torres", 24000, "2023-04-01")
     r = hr.post("/attendance", {"employee_id": e["id"], "date": "2026-04-06", "check_in": "08:00", "check_out": "19:00"})
     assert r.status_code == 200, r.text
-    assert n(r.json()["worked_hours"]) == 11 and n(r.json()["overtime_hours"]) == 3
+    assert n(r.json()["worked_hours"]) == 10 and n(r.json()["overtime_hours"]) == 2  # 1 h de almuerzo; jornada de 8 h
     bad = hr.post("/attendance", {"employee_id": e["id"], "date": "2026-04-07", "check_in": "18:00", "check_out": "08:00"})
     assert bad.status_code == 422
     run = hr.post("/payroll/runs", {"year": 2026, "month": 4}).json()
     s = next(x for x in run["slips"] if x["employee_id"] == e["id"])
-    assert n(s["overtime_hours"]) == 3 and n(s["overtime_pay"]) == D("600.00")  # 24,000/30/8 x 3 x 2
+    assert n(s["overtime_hours"]) == 2 and n(s["overtime_pay"]) == D("400.00")  # 24,000/30/8 x 2 x 2
     hr.post(f"/payroll/runs/{run['id']}/cancel", {})
 
 

@@ -136,14 +136,14 @@ Documentación interactiva en `http://localhost:8000/docs`. Todas las rutas bajo
 
 Estas funciones **no están construidas**; el sistema no las simula:
 
-1. **Módulo de nómina**: la demo genera las planillas como asientos, pero no hay pantallas de empleados, planillas ni colillas.
+1. ~~Módulo de nómina~~: construido en v0.5 (ver sección «Recursos humanos y nómina»).
 2. **Inventario perpetuo (kardex)**: el costo de ventas se registra con el sistema periódico (asiento mensual).
 3. **Factura electrónica DGI**: existe la impresión interna de facturas, no la emisión electrónica autorizada.
 4. **Declaraciones en formato DGI (VET)**: existe el resumen de impuestos por período, no el archivo de declaración.
 5. **Restaurar respaldos** desde el sistema: el respaldo JSON se genera, pero la restauración se hace con `pg_restore` a nivel de base de datos.
 6. **Migraciones completas (Alembic)**: al iniciar se agregan columnas nuevas, pero cambios de tipo o renombres requieren migraciones.
 7. Doble factor de autenticación, notificaciones por correo y flujo de aprobación de varios niveles.
-8. Los 18 módulos marcados "Próximamente" en el portal (Finanzas, Ventas, Compras, Inventarios, Punto de venta, CRM, Código de barras, Lotes, Control de compras, Caja de resguardo, Empleados, Nómina, Asistencias, Vacaciones, Logística, Producción, Calendario, Documentos).
+8. Los 18 módulos marcados "Próximamente" en el portal (Finanzas, Ventas, Compras, Inventarios, Punto de venta, CRM, Código de barras, Lotes, Control de compras, Caja de resguardo, Logística, Producción, Calendario, Documentos).
 9. Conversaciones: mensajes uno a uno; aún sin grupos, adjuntos ni notificaciones en tiempo real (se actualiza cada 10 a 30 segundos).
 
 ## App Calendario (v0.5)
@@ -165,3 +165,35 @@ Estas funciones **no están construidas**; el sistema no las simula:
 - Datos demo: 10 eventos relativos a la fecha actual; se agregan solos a las empresas demo existentes y se eliminan con la purga.
 - Pendiente: eventos recurrentes, recordatorios por correo propios (hoy los envía Google si la cuenta está conectada),
   sincronización inversa desde Google Calendar.
+
+
+## Recursos humanos y nómina (v0.5)
+
+Cuatro aplicaciones independientes (se activan/desactivan en Aplicaciones): **Empleados**, **Nómina**, **Asistencias** y
+**Vacaciones y permisos**. Código: `models/hr.py`, `services/payroll.py`, `api/hr.py`, `frontend/src/pages/HR.tsx`. Pruebas: `tests/test_hr.py`.
+
+- **Empleados**: expediente (cédula, No. INSS, cargo, departamento, sucursal, contrato, salario, banco). Cada empleado crea o
+  actualiza su tercero contable (Contactos) para el auxiliar de *Salarios por pagar*. Importación y exportación Excel. Los
+  **departamentos** definen el grupo de cuentas de gasto (611 administración, 621 operación, 631 ventas) y el centro de costo.
+- **Nómina**: planilla mensual, décimo tercer mes y liquidación final. Estados borrador → contabilizada → pagada (o anulada con
+  reversión). Las entradas variables (horas extra, comisiones, bonificaciones, adelantos) se editan en borrador; las horas extra
+  vienen de Asistencias y los días sin goce o de subsidio de Vacaciones y permisos. Exporta la planilla a Excel e imprime colillas.
+- **Cálculos** (tasas configurables en Nómina > Configuración y guardadas en cada planilla):
+  INSS laboral 7 %, patronal 21.5 % (<50 trabajadores) o 22.5 % (≥50), sin techo (Decreto 06-2019); INATEC 2 % (Decreto 40-94);
+  IR rentas del trabajo con la tarifa anual del art. 23 LCT y método de **promedio acumulado** para salarios variables
+  (Reglamento art. 19); horas extra al doble (CT art. 62); vacaciones 2.5 días por mes (art. 76); aguinaldo 1/12 por mes, del
+  1-dic al 30-nov, con el salario más alto de los últimos 6 meses (arts. 93–97), exento de INSS e IR hasta un mes; indemnización
+  art. 45: 30 días por año los primeros 3 años y 20 días desde el cuarto, tope 150 días, exenta de IR hasta 5 meses y aplicada
+  a renuncia, despido sin causa y mutuo acuerdo en contratos indeterminados.
+- **Asiento automático** (diario NOM): gasto por concepto y centro de costo (salarios, horas extra, comisiones, INSS patronal,
+  INATEC y provisiones de vacaciones, aguinaldo e indemnización) contra INSS por pagar (21601000), INATEC (21602000), IR retenido
+  (21502000), adelantos a empleados (11203000), provisiones (21603000–21605000) y salarios por pagar (21606000) por empleado.
+  Las prestaciones pagadas consumen primero la provisión y el exceso va al gasto. El pago se contabiliza contra la caja o banco.
+- **Asistencias**: marcaciones manuales o importadas de Excel (Código, Fecha, Entrada, Salida); descuenta 1 h de almuerzo en
+  jornadas de más de 5 h y cuenta horas extra en bloques de media hora. No se modifican días ya pagados.
+- **Vacaciones y permisos**: solicitudes con aprobación, validación de saldo y de cruces de fechas; saldo inicial migrable.
+- **Permisos nuevos**: `hr.read`, `hr.write`, `attendance.write`, `leaves.request`, `leaves.approve`, `payroll.read`,
+  `payroll.write`, `payroll.post`. Se agregan una sola vez a los roles del sistema existentes al actualizar.
+- **Actualización**: al arrancar, los terceros marcados como empleado se convierten en empleados de la app (una vez por empresa).
+- **Pendiente**: planilla quincenal o catorcenal, reportes oficiales en formato SIE (INSS) y VET (DGI), feriados nacionales
+  en el conteo de días, subsidios con pago parcial del empleador, préstamos con cuotas automáticas.

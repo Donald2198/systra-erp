@@ -34,7 +34,7 @@ DEFAULTS = {
     "inatec": 2, "inss_ceiling": 0,  # 0 = sin techo
     "ir_brackets": [[0, 100000, 0, 0], [100000, 200000, 15, 0], [200000, 350000, 20, 15000],
                     [350000, 500000, 25, 45000], [500000, None, 30, 82500]],
-    "overtime_factor": 2, "hours_per_day": 8, "days_per_month": 30, "vacation_days_per_month": 2.5,
+    "overtime_factor": 2, "hours_per_day": 8, "break_hours": 1, "days_per_month": 30, "vacation_days_per_month": 2.5,
     "leave_count_sundays": False, "allow_vacation_advance": False,
     "severance_first_years": 3, "severance_days_first": 30, "severance_days_after": 20, "severance_max_days": 150,
     "aguinaldo_exempt_months": 1, "severance_exempt_months": 5,
@@ -126,9 +126,11 @@ def vacation_balance(db: Session, emp: Employee, as_of: date | None = None, cfg:
     if emp.termination_date and emp.termination_date < as_of:
         as_of = emp.termination_date
     per_month = D((cfg or DEFAULTS)["vacation_days_per_month"])
-    accrued = money(D(service_days(emp, as_of)) / 30 * per_month)
+    start = max(emp.hire_date, emp.vacation_opening_date) if emp.vacation_opening_date else emp.hire_date
+    accrued = money(D(days360(start, as_of)) / 30 * per_month) if as_of >= start else ZERO
     taken = D(db.scalar(select(func.coalesce(func.sum(Leave.days), 0)).where(
-        Leave.employee_id == emp.id, Leave.leave_type == "vacation", Leave.state == "approved")))
+        Leave.employee_id == emp.id, Leave.leave_type == "vacation", Leave.state == "approved",
+        Leave.date_from >= (emp.vacation_opening_date or emp.hire_date))))
     paid_days = ZERO
     for sl in db.scalars(select(Payslip).join(PayrollRun).where(Payslip.employee_id == emp.id, PayrollRun.run_type == "settlement",
                                                                 PayrollRun.state.in_(("posted", "paid")))):
@@ -531,14 +533,19 @@ def ensure_partner(db: Session, emp: Employee) -> Partner:
     return p
 
 
-def compute_attendance(check_in, check_out, hours_per_day) -> tuple[Decimal, Decimal]:
+def compute_attendance(check_in, check_out, hours_per_day, break_hours=1) -> tuple[Decimal, Decimal]:
+    """Horas trabajadas (descontando el almuerzo en jornadas de más de 5 horas) y horas extra en bloques de media hora."""
     if not check_in or not check_out:
         return ZERO, ZERO
     mins = (check_out.hour * 60 + check_out.minute) - (check_in.hour * 60 + check_in.minute)
     if mins <= 0:
         raise BusinessError("La hora de salida debe ser posterior a la de entrada")
-    worked = money(Decimal(mins) / 60)
-    return worked, max(ZERO, money(worked - D(hours_per_day)))
+    hours = Decimal(mins) / 60
+    if hours > 5:
+        hours -= D(break_hours)
+    worked = money(hours)
+    extra = max(ZERO, worked - D(hours_per_day))
+    return worked, money((extra * 2).to_integral_value(rounding="ROUND_FLOOR") / 2)
 
 
 def employees_dept_summary(db: Session, cid: int) -> list[dict]:
@@ -576,7 +583,9 @@ def backfill_employees(db: Session) -> int:
                 dept = depts[cc_code]
             hire = hire_by_name.get(p.name) or (p.created_at.date() if p.created_at else date.today())
             db.add(Employee(company_id=cid, code=p.code, full_name=p.name, identification=p.ruc, job_title=p.job_title,
-                            monthly_salary=p.monthly_salary or 0, hire_date=hire, partner_id=p.id, email=p.email, phone=p.phone,
+                            monthly_salary=p.monthly_salary or 0, hire_date=hire, partner_id=p.id,
+                            vacation_opening_date=date(2025, 1, 1) if p.is_demo else None,
+                            vacation_opening_days=Decimal(10) if p.is_demo and hire < date(2024, 7, 1) else ZERO, email=p.email, phone=p.phone,
                             department_id=dept.id if dept else None, is_demo=p.is_demo, state="active" if p.active else "terminated"))
             created += 1
     db.flush()

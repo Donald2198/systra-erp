@@ -112,7 +112,7 @@ SYSTRA_SECRET_KEY=x SYSTRA_TEST_DATABASE_URL=postgresql+psycopg://u:p@localhost/
 
 ## 4. Datos de demostración
 
-La empresa **"Distribuidora Ejemplo, S.A. (DEMO)"** es ficticia. Tiene 2025 cerrado y 2026 en curso: ~1,070 asientos, ~420 facturas, ~400 cobros y pagos, nómina mensual con INSS/INATEC/IR, activos depreciándose, préstamo, presupuesto 2026 y un estado de cuenta BAC por conciliar. Todos los registros llevan la marca `is_demo` y el texto "(DEMO)".
+La empresa **"Distribuidora Ejemplo, S.A. (DEMO)"** es ficticia. Tiene 2025 cerrado y 2026 en curso: ~1,070 asientos, ~420 facturas, ~400 cobros y pagos, nómina con 9 empleados (planillas mensuales, aguinaldo 2025 y una liquidación por renuncia), asistencias y vacaciones, activos depreciándose, préstamo, presupuesto 2026 y un estado de cuenta BAC por conciliar. Todos los registros llevan la marca `is_demo` y el texto "(DEMO)".
 
 En **Ajustes → Datos de demostración** puede eliminarlos (no toca catálogo, impuestos, usuarios reales ni configuración) o volver a cargarlos.
 

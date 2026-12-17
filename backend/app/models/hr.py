@@ -54,6 +54,7 @@ class Employee(Base, CompanyScoped, DemoFlag):
     bank_name: Mapped[str | None] = mapped_column(String(60))
     bank_account: Mapped[str | None] = mapped_column(String(40))
     vacation_opening_days: Mapped[Decimal] = mapped_column(HOURS, default=0)  # saldo inicial al migrar
+    vacation_opening_date: Mapped[_dt.date | None] = mapped_column(Date)  # fecha de ese saldo; acumula desde ahí
     state: Mapped[str] = mapped_column(String(12), default="active")  # active/terminated
     termination_date: Mapped[_dt.date | None] = mapped_column(Date)
     termination_reason: Mapped[str | None] = mapped_column(String(20))

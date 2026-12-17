@@ -102,6 +102,23 @@ export const APP_UI: Record<string, AppUi> = {
       { label: "Importar / exportar", path: "/importar", perm: "data.export" },
     ],
   },
+  empleados: {
+    icon: Users, from: "#0e7490", to: "#22d3ee", home: "/empleados",
+    menus: [
+      { label: "Empleados", path: "/empleados", perm: "hr.read" },
+      { label: "Departamentos", path: "/departamentos", perm: "hr.read" },
+    ],
+  },
+  nomina: {
+    icon: Wallet, from: "#166534", to: "#22c55e", home: "/nomina", owns: ["/nomina/"],
+    menus: [
+      { label: "Planillas", path: "/nomina", perm: "payroll.read" },
+      { label: "Empleados", path: "/empleados", perm: "hr.read" },
+      { label: "Configuración", path: "/nomina-config", perm: "payroll.read" },
+    ],
+  },
+  asistencias: { icon: Fingerprint, from: "#3f6212", to: "#84cc16", home: "/asistencias", menus: [{ label: "Marcaciones", path: "/asistencias", perm: "hr.read" }] },
+  vacaciones: { icon: CalendarCheck2, from: "#0891b2", to: "#67e8f9", home: "/vacaciones", menus: [{ label: "Solicitudes y saldos", path: "/vacaciones" }] },
   // Próximos módulos: solo apariencia (no tienen rutas porque no están construidos)
   finanzas: { icon: LineChart, from: "#1d4ed8", to: "#60a5fa" },
   ventas: { icon: HandCoins, from: "#15803d", to: "#4ade80" },
@@ -113,10 +130,6 @@ export const APP_UI: Record<string, AppUi> = {
   lotes: { icon: PackageSearch, from: "#854d0e", to: "#eab308" },
   control_compras: { icon: ShoppingBag, from: "#92400e", to: "#f59e0b" },
   caja_resguardo: { icon: Vault, from: "#1e3a8a", to: "#6366f1" },
-  empleados: { icon: Users, from: "#0e7490", to: "#22d3ee" },
-  nomina: { icon: Wallet, from: "#166534", to: "#22c55e" },
-  asistencias: { icon: Fingerprint, from: "#3f6212", to: "#84cc16" },
-  vacaciones: { icon: CalendarCheck2, from: "#0891b2", to: "#67e8f9" },
   logistica: { icon: Truck, from: "#7c2d12", to: "#ea580c" },
   produccion: { icon: Factory, from: "#57534e", to: "#a8a29e" },
   documentos: { icon: FileText, from: "#2563eb", to: "#93c5fd" },
