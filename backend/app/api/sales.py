@@ -239,7 +239,7 @@ def analysis(date_from: date, date_to: date, ctx: Ctx = Depends(require("sales.r
                 Invoice.date >= date_from, Invoice.date <= date_to))
     prods = {p.code: p for p in ctx.db.scalars(select(Product).where(Product.company_id == ctx.company_id))}
     by_prod, by_cust, by_month = {}, {}, {}
-    total = cost = Decimal(0)
+    total = cost = prod_total = Decimal(0)
     for l, inv in ctx.db.execute(s):
         sign = -1 if inv.move_type == "out_refund" else 1
         amt = money(D(l.subtotal) * D(inv.exchange_rate)) * sign
@@ -256,13 +256,18 @@ def analysis(date_from: date, date_to: date, ctx: Ctx = Depends(require("sales.r
         by_month[m] = by_month.get(m, Decimal(0)) + amt
         total += amt
         cost += c
+        if p and p.kind == "product":
+            prod_total += amt
     for r in by_prod.values():
-        r["margin"] = money(r["amount"] - r["cost"])
-        r["margin_pct"] = round(float(r["margin"] / r["amount"] * 100), 1) if r["amount"] else None
-    return {"total": money(total), "cost_estimate": money(cost), "margin": money(total - cost),
+        has_cost = r["code"] in prods and prods[r["code"]].kind == "product"
+        r["margin"] = money(r["amount"] - r["cost"]) if has_cost else None
+        r["margin_pct"] = round(float(r["margin"] / r["amount"] * 100), 1) if has_cost and r["amount"] else None
+    pm = money(prod_total - cost)
+    return {"total": money(total), "product_total": money(prod_total), "cost_estimate": money(cost), "margin": pm,
+            "margin_pct": round(float(pm / prod_total * 100), 1) if prod_total else None,
             "by_product": sorted(by_prod.values(), key=lambda r: -r["amount"]), "by_customer": sorted(by_cust.values(), key=lambda r: -r["amount"])[:20],
             "by_month": [{"month": k, "amount": money(v)} for k, v in sorted(by_month.items())],
-            "note": "El costo se estima con el costo promedio vigente; el costo contable exacto está en el kardex y en la cuenta Costo de ventas."}
+            "note": "El margen se calcula solo sobre productos inventariables (servicios y facturas sin producto no tienen costo). El costo se estima con el costo promedio vigente; el costo contable exacto está en el kardex y en la cuenta Costo de ventas."}
 
 
 @router.get("/sales/summary")

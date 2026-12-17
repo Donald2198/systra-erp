@@ -131,17 +131,45 @@ export const APP_UI: Record<string, AppUi> = {
     ],
   },
   // Próximos módulos: solo apariencia (no tienen rutas porque no están construidos)
-  ventas: { icon: HandCoins, from: "#15803d", to: "#4ade80" },
-  compras: { icon: ShoppingCart, from: "#b45309", to: "#fbbf24" },
-  inventarios: { icon: Boxes, from: "#9a3412", to: "#f97316" },
-  pos: { icon: Store, from: "#0f766e", to: "#5eead4" },
-  crm: { icon: Target, from: "#a21caf", to: "#e879f9" },
-  codigo_barras: { icon: Barcode, from: "#18181b", to: "#52525b" },
-  lotes: { icon: PackageSearch, from: "#854d0e", to: "#eab308" },
-  control_compras: { icon: ShoppingBag, from: "#92400e", to: "#f59e0b" },
+  ventas: {
+    icon: HandCoins, from: "#15803d", to: "#4ade80", home: "/ventas/cotizaciones", owns: ["/ventas/pedido/"],
+    menus: [
+      { label: "Cotizaciones", path: "/ventas/cotizaciones", perm: "sales.read" },
+      { label: "Pedidos", path: "/ventas/pedidos", perm: "sales.read" },
+      { label: "Productos", path: "/inventario/productos", perm: "products.read" },
+      { label: "Análisis y comisiones", path: "/ventas/analisis", perm: "sales.read" },
+      { label: "Facturas de venta", path: "/ventas", perm: "invoices.read" },
+    ],
+  },
+  compras: {
+    icon: ShoppingCart, from: "#b45309", to: "#fbbf24", home: "/compras/ordenes", owns: ["/compras/orden/"],
+    menus: [
+      { label: "Órdenes de compra", path: "/compras/ordenes", perm: "purchases.read" },
+      { label: "Sugerencia de compra", path: "/compras/reabastecer", perm: "purchases.read" },
+      { label: "Productos", path: "/inventario/productos", perm: "products.read" },
+      { label: "Facturas de proveedores", path: "/compras", perm: "invoices.read" },
+    ],
+  },
+  inventarios: {
+    icon: Boxes, from: "#9a3412", to: "#f97316", home: "/inventario/existencias",
+    menus: [
+      { label: "Existencias", path: "/inventario/existencias", perm: "products.read" },
+      { label: "Productos", path: "/inventario/productos", perm: "products.read" },
+      { label: "Operaciones", items: [
+        { label: "Recepciones y despachos", path: "/inventario/despachos", perm: "products.read" },
+        { label: "Movimientos (kardex)", path: "/inventario/movimientos", perm: "products.read" },
+      ] },
+      { label: "Bodegas", path: "/inventario/bodegas", perm: "products.read" },
+    ],
+  },
+  pos: { icon: Store, from: "#0f766e", to: "#5eead4", home: "/pos", owns: ["/pos/"], menus: [{ label: "Sesiones de caja", path: "/pos", perm: "pos.use" }] },
+  crm: { icon: Target, from: "#a21caf", to: "#e879f9", home: "/crm", menus: [{ label: "Embudo", path: "/crm", perm: "crm.read" }, { label: "Cotizaciones", path: "/ventas/cotizaciones", perm: "sales.read" }] },
+  codigo_barras: { icon: Barcode, from: "#18181b", to: "#52525b", home: "/codigo-barras", menus: [{ label: "Lector y conteo", path: "/codigo-barras", perm: "products.read" }] },
+  lotes: { icon: PackageSearch, from: "#854d0e", to: "#eab308", home: "/lotes", menus: [{ label: "Lotes y vencimientos", path: "/lotes", perm: "products.read" }] },
+  control_compras: { icon: ShoppingBag, from: "#92400e", to: "#f59e0b", home: "/compras/aprobaciones", menus: [{ label: "Aprobaciones y políticas", path: "/compras/aprobaciones", perm: "purchases.read" }, { label: "Órdenes de compra", path: "/compras/ordenes", perm: "purchases.read" }] },
   caja_resguardo: { icon: Vault, from: "#1e3a8a", to: "#6366f1", home: "/boveda", menus: [{ label: "Bóvedas y arqueos", path: "/boveda", perm: "vault.read" }] },
-  logistica: { icon: Truck, from: "#7c2d12", to: "#ea580c" },
-  produccion: { icon: Factory, from: "#57534e", to: "#a8a29e" },
+  logistica: { icon: Truck, from: "#7c2d12", to: "#ea580c", home: "/logistica", menus: [{ label: "Despachos y rutas", path: "/logistica", perm: "logistics.read" }, { label: "Recepciones y despachos", path: "/inventario/despachos", perm: "products.read" }] },
+  produccion: { icon: Factory, from: "#57534e", to: "#a8a29e", home: "/produccion", menus: [{ label: "Producción", path: "/produccion", perm: "production.read" }, { label: "Existencias", path: "/inventario/existencias", perm: "products.read" }] },
   documentos: { icon: FileText, from: "#2563eb", to: "#93c5fd", home: "/documentos", menus: [{ label: "Documentos", path: "/documentos", perm: "documents.read" }] },
 };
 

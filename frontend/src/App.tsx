@@ -23,6 +23,11 @@ import { CashForecast, FinanceAnalysis, Instruments } from "./pages/Finance";
 import VaultPage from "./pages/Vault";
 import DocumentsPage from "./pages/Documents";
 import { DgiMonthly, DgiSettings } from "./pages/Dgi";
+import { Moves, Pickings, Products, Stock, Warehouses } from "./pages/ops/Inventory";
+import { OrderForm, OrderList, OrderPrint, Reorder, SalesReports } from "./pages/ops/Orders";
+import Crm from "./pages/ops/Crm";
+import { PosScreen, PosSessions } from "./pages/ops/Pos";
+import { BarcodeLabels, BarcodePage, Logistics, Lots, Production, PurchaseControl } from "./pages/ops/Operations";
 import Profile from "./pages/Profile";
 import { DashboardsList, DashboardView } from "./pages/Dashboards";
 import { Outlet } from "react-router-dom";
@@ -46,6 +51,9 @@ export default function App() {
         <Route index element={<Portal />} />
         <Route path="facturas/:id/imprimir" element={<InvoicePrint />} />
         <Route path="nomina/colilla/:id" element={<PayslipPrint />} />
+        <Route path="ventas/pedido/:id/imprimir" element={<OrderPrint kind="sale" />} />
+        <Route path="compras/orden/:id/imprimir" element={<OrderPrint kind="purchase" />} />
+        <Route path="codigo-barras/etiquetas" element={<BarcodeLabels />} />
         <Route element={<Shell />}>
         <Route path="tablero" element={<Dashboard />} />
         <Route path="tableros" element={<DashboardsList />} />
@@ -61,6 +69,26 @@ export default function App() {
         <Route path="documentos" element={<DocumentsPage />} />
         <Route path="dgi" element={<DgiMonthly />} />
         <Route path="dgi/configuracion" element={<DgiSettings />} />
+        <Route path="inventario/productos" element={<Products />} />
+        <Route path="inventario/existencias" element={<Stock />} />
+        <Route path="inventario/movimientos" element={<Moves />} />
+        <Route path="inventario/bodegas" element={<Warehouses />} />
+        <Route path="inventario/despachos" element={<Pickings />} />
+        <Route path="ventas/cotizaciones" element={<OrderList kind="sale" quotations />} />
+        <Route path="ventas/pedidos" element={<OrderList kind="sale" quotations={false} />} />
+        <Route path="ventas/pedido/:id" element={<OrderForm key="sale" kind="sale" />} />
+        <Route path="ventas/analisis" element={<SalesReports />} />
+        <Route path="crm" element={<Crm />} />
+        <Route path="pos" element={<PosSessions />} />
+        <Route path="pos/:id" element={<PosScreen />} />
+        <Route path="compras/ordenes" element={<OrderList kind="purchase" />} />
+        <Route path="compras/orden/:id" element={<OrderForm key="purchase" kind="purchase" />} />
+        <Route path="compras/reabastecer" element={<Reorder />} />
+        <Route path="compras/aprobaciones" element={<PurchaseControl />} />
+        <Route path="lotes" element={<Lots />} />
+        <Route path="codigo-barras" element={<BarcodePage />} />
+        <Route path="logistica" element={<Logistics />} />
+        <Route path="produccion" element={<Production />} />
         <Route path="aplicaciones" element={<AppsAdmin />} />
         <Route path="perfil" element={<Profile />} />
         <Route path="catalogo" element={<Accounts />} />
