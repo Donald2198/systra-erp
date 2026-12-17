@@ -145,3 +145,23 @@ Estas funciones **no están construidas**; el sistema no las simula:
 7. Doble factor de autenticación, notificaciones por correo y flujo de aprobación de varios niveles.
 8. Los 18 módulos marcados "Próximamente" en el portal (Finanzas, Ventas, Compras, Inventarios, Punto de venta, CRM, Código de barras, Lotes, Control de compras, Caja de resguardo, Empleados, Nómina, Asistencias, Vacaciones, Logística, Producción, Calendario, Documentos).
 9. Conversaciones: mensajes uno a uno; aún sin grupos, adjuntos ni notificaciones en tiempo real (se actualiza cada 10 a 30 segundos).
+
+## App Calendario (v0.5)
+
+- Modelos: `calendar_events`, `calendar_attendees`, `google_accounts` (`backend/app/models/calendar.py`).
+- API `/api/v1/calendar/*` (`backend/app/api/calendar.py`): eventos (crear, editar, cancelar, eliminar, responder),
+  `/upcoming`, `/people`, `/events/{id}/ics`, `/events/{id}/meet`, conexión con Google (`/google/connect`, `/google/callback`, `/google/disconnect`).
+- Vistas mes, semana, día y agenda; participantes internos (usuarios), contactos y correos externos; eventos públicos o privados.
+- Recordatorios: se generan como notificaciones (campana) al consultar el sistema y como aviso emergente del navegador
+  mientras SyStra está abierto. No requieren procesos en segundo plano.
+- Google Meet, dos modos:
+  1. Sin configuración: botón «Crear sala en Google Meet» (abre meet.google.com/new) y se pega el enlace; además
+     «Agregar a Google Calendar» abre una plantilla prellenada.
+  2. Automático: cada usuario conecta su cuenta de Google (OAuth, permiso `calendar.events`) y SyStra crea el evento en su
+     Google Calendar con `conferenceData` (Meet); Google envía las invitaciones por correo. Requiere las variables
+     `SYSTRA_GOOGLE_CLIENT_ID` y `SYSTRA_GOOGLE_CLIENT_SECRET` (cliente OAuth «Aplicación web» en Google Cloud con la API de
+     Google Calendar habilitada y el URI de redirección `https://<dominio>/api/v1/calendar/google/callback`).
+     Los tokens se guardan cifrados con una clave derivada de `SYSTRA_SECRET_KEY`.
+- Datos demo: 10 eventos relativos a la fecha actual; se agregan solos a las empresas demo existentes y se eliminan con la purga.
+- Pendiente: eventos recurrentes, recordatorios por correo propios (hoy los envía Google si la cuenta está conectada),
+  sincronización inversa desde Google Calendar.
