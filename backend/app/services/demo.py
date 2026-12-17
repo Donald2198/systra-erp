@@ -492,6 +492,8 @@ class DemoBuilder:
         self.users()
         self.db.flush()
         self.conversations()
+        from . import calendar as calendar_svc
+        calendar_svc.seed_demo(self.db, self.c, self.today)
 
     def conversations(self):
         """Mensajes internos ficticios entre los usuarios demo (app Conversaciones)."""
@@ -534,6 +536,8 @@ def demo_inbox(db: Session, company: Company, user: User):
                      description="Tablero privado de ejemplo: edítelo, agregue o quite widgets.",
                      widgets=[{"id": f"t{i}", "key": k, "size": sz} for i, (k, sz) in enumerate(
                          [("cash", 1), ("receivable", 1), ("payable", 1), ("net_income_ytd", 1), ("banks", 2), ("monthly_result", 2)])]))
+    from . import calendar as calendar_svc
+    calendar_svc.invite_user_to_demo(db, company.id, user)
     for level, title, body, link in notes:
         db.add(Notification(company_id=company.id, user_id=user.id, level=level, title=title, body=body, link=link, is_demo=True))
     db.flush()
@@ -601,6 +605,8 @@ def purge_demo(db: Session, company: Company) -> dict:
     db.execute(delete(CostCenter).where(CostCenter.company_id == cid, CostCenter.is_demo.is_(True)))
     for a in db.scalars(select(Attachment).where(Attachment.company_id == cid, Attachment.is_demo.is_(True))):
         db.delete(a)
+    from . import calendar as calendar_svc
+    calendar_svc.purge_demo(db, cid)
     db.execute(delete(Message).where(Message.company_id == cid, Message.is_demo.is_(True)))
     db.execute(delete(Dashboard).where(Dashboard.company_id == cid, Dashboard.is_demo.is_(True)))
     db.execute(delete(Notification).where(Notification.company_id == cid, Notification.is_demo.is_(True)))

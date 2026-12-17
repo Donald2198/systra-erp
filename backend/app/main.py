@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from fastapi import Depends
 
+from .api import calendar as calendar_api
 from .api import accounting, admin, apps as apps_api, assets, attachments, auth, banking, budgets, collab, dashboards, demo, invoices, partners, reports
 from .core.deps import require_app
 from .core import audit
@@ -62,6 +63,8 @@ GATED = {partners: "contactos", invoices: "facturacion", banking: "tesoreria", a
 for r in (auth, admin, accounting, partners, invoices, banking, assets, budgets, reports, attachments, demo, apps_api, collab, dashboards):
     deps = [Depends(require_app(GATED[r]))] if r in GATED else []
     app.include_router(r.router, prefix=API, dependencies=deps)
+app.include_router(calendar_api.router, prefix=API)
+app.include_router(calendar_api.public_router, prefix=API)
 
 
 @app.get(f"{API}/health", tags=["Sistema"])
@@ -123,6 +126,8 @@ def init_db():
             for c in db.scalars(select(Company)):
                 db.add(UserCompany(user_id=acct.id, company_id=c.id, role_id=role_id))
             log.info("Usuario contador creado: %s", acct.email)
+        from .services.calendar import ensure_demo_calendar
+        ensure_demo_calendar(db)
         db.commit()
 
 

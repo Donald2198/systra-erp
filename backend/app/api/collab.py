@@ -81,6 +81,10 @@ def unread(ctx: Ctx = Depends(require_app("conversaciones"))):
 # ------------------------------------------------------------------ notificaciones
 @router.get("/notifications")
 def notifications(ctx: Ctx = Depends(company_ctx)):
+    from ..services import apps as app_svc
+    from ..services.calendar import dispatch_reminders
+    if app_svc.is_active(ctx.db, ctx.company_id, "calendario") and dispatch_reminders(ctx.db, ctx.company_id):
+        ctx.db.commit()
     q = select(Notification).where(Notification.company_id == ctx.company_id, Notification.user_id == ctx.user.id)
     rows = ctx.db.scalars(q.order_by(Notification.id.desc()).limit(30))
     unread = ctx.db.scalar(select(func.count()).select_from(q.where(Notification.is_read.is_(False)).subquery()))

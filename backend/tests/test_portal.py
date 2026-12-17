@@ -14,7 +14,7 @@ def test_apps_registry_and_defaults(clean):
     assert apps["contabilidad"]["state"] == "active" and apps["contabilidad"]["core"]
     assert apps["facturacion"]["state"] == "active"
     assert apps["nomina"]["state"] == "coming" and apps["inventarios"]["state"] == "coming"
-    assert sum(a["status"] == "available" for a in apps.values()) == 11
+    assert sum(a["status"] == "available" for a in apps.values()) == 12
 
 
 def test_coming_app_cannot_be_installed(clean):

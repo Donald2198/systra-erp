@@ -71,8 +71,8 @@ APPS: list[dict] = [
     # ---------------------------------------------------------------- productividad
     dict(code="conversaciones", name="Conversaciones", category="productividad", status="available", core=False, depends=[], perms=[],
          description="Mensajería interna entre los usuarios de la empresa."),
-    dict(code="calendario", name="Calendario", category="productividad", status="coming", core=False, depends=[], perms=[],
-         description="Agenda compartida, reuniones y vencimientos."),
+    dict(code="calendario", name="Calendario", category="productividad", status="available", core=False, depends=[], perms=[],
+         description="Agenda compartida, reuniones con participantes, recordatorios y salas de Google Meet."),
     dict(code="tableros", name="Tableros e indicadores", category="productividad", status="available", core=False, depends=["contabilidad"],
          perms=["dashboard.read"], description="Indicadores financieros en tiempo real calculados desde la contabilidad."),
     dict(code="documentos", name="Documentos", category="productividad", status="coming", core=False, depends=[], perms=[],

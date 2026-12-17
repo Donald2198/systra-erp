@@ -7,3 +7,4 @@ from .invoicing import Invoice, InvoiceLine, Payment, PaymentAllocation  # noqa
 from .banking import BankAccount, BankStatement, BankStatementLine  # noqa
 from .assets import DepreciationLine, FixedAsset  # noqa
 from .collab import CompanyApp, Dashboard, Message, Notification  # noqa
+from .calendar import CalendarAttendee, CalendarEvent, GoogleAccount  # noqa
