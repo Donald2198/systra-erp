@@ -114,8 +114,14 @@ def init_db():
     from .services import demo as demo_svc
     from .services import setup
 
-    Base.metadata.create_all(engine)
-    _add_missing_columns()
+    from .core import migrate
+
+    def _legacy_sync():
+        Base.metadata.create_all(engine)
+        _add_missing_columns()
+
+    rev = migrate.upgrade(_legacy_sync)
+    log.info("Esquema de base de datos en la revisión %s", rev)
     with SessionLocal() as db:
         setup.ensure_currencies(db)
         setup.ensure_roles(db)
