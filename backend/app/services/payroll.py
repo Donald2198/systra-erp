@@ -14,6 +14,11 @@ Ajustes > Nómina y se guardan en cada planilla para trazabilidad):
   * Indemnización por antigüedad — Ley 185 art. 45: un mes por cada uno de los primeros 3 años y 20 días por
     cada año a partir del cuarto, máximo 5 meses; exenta de IR hasta 5 meses (LCT art. 19).
   * Horas extra — Ley 185 art. 62: se pagan al doble.
+  * Feriados nacionales — Ley 185 art. 66 (reformado por Ley 1272, 2026): descanso con goce de salario; las horas
+    laboradas en feriado se pagan como extraordinarias (factor configurable, doble por defecto). No se descuentan de
+    las vacaciones (services/holidays.py).
+  * Planilla quincenal: cada quincena paga 15 días comerciales (medio salario); INSS e INATEC sobre lo devengado en la
+    quincena; IR por promedio acumulado mensual: la 2.ª quincena liquida el IR del mes completo restando el de la 1.ª.
 """
 import calendar
 from collections import defaultdict
@@ -34,7 +39,7 @@ DEFAULTS = {
     "inatec": 2, "inss_ceiling": 0,  # 0 = sin techo
     "ir_brackets": [[0, 100000, 0, 0], [100000, 200000, 15, 0], [200000, 350000, 20, 15000],
                     [350000, 500000, 25, 45000], [500000, None, 30, 82500]],
-    "overtime_factor": 2, "hours_per_day": 8, "break_hours": 1, "days_per_month": 30, "vacation_days_per_month": 2.5,
+    "overtime_factor": 2, "holiday_factor": 2, "hours_per_day": 8, "break_hours": 1, "days_per_month": 30, "vacation_days_per_month": 2.5,
     "leave_count_sundays": False, "allow_vacation_advance": False,
     "severance_first_years": 3, "severance_days_first": 30, "severance_days_after": 20, "severance_max_days": 150,
     "aguinaldo_exempt_months": 1, "severance_exempt_months": 5,
@@ -50,7 +55,8 @@ EXPENSE_SUFFIX = {"salary": "01", "commissions": "02", "bonuses": "04", "overtim
                   "aguinaldo": "11", "vacation": "12", "severance": "13"}
 MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre',
           'diciembre']
-RUN_TYPES = {"monthly": "Planilla mensual", "aguinaldo": "Décimo tercer mes", "settlement": "Liquidación final"}
+RUN_TYPES = {"monthly": "Planilla mensual", "biweekly": "Planilla quincenal", "aguinaldo": "Décimo tercer mes", "settlement": "Liquidación final"}
+PERIODIC = ("monthly", "biweekly")  # planillas ordinarias
 LEAVE_TYPES = {"vacation": "Vacaciones", "paid": "Permiso con goce de salario", "unpaid": "Permiso sin goce de salario",
                "sick": "Subsidio por enfermedad (INSS)", "maternity": "Subsidio por maternidad"}
 TERMINATION_REASONS = {"resignation": "Renuncia voluntaria", "dismissal": "Despido sin causa justificada (art. 45)",
@@ -94,10 +100,11 @@ def month_bounds(y: int, m: int) -> tuple[date, date]:
     return date(y, m, 1), date(y, m, calendar.monthrange(y, m)[1])
 
 
-def count_leave_days(d1: date, d2: date, count_sundays=False) -> Decimal:
+def count_leave_days(d1: date, d2: date, count_sundays=False, holidays: set | None = None) -> Decimal:
+    """Días hábiles entre dos fechas: excluye domingos (salvo configuración) y feriados."""
     n, d = 0, d1
     while d <= d2:
-        if count_sundays or d.weekday() != 6:
+        if (count_sundays or d.weekday() != 6) and d not in (holidays or ()):
             n += 1
         d += timedelta(days=1)
     return Decimal(n)
@@ -158,12 +165,18 @@ def _next_number(db: Session, cid: int, year: int) -> str:
 
 def create_run(db: Session, company: Company, *, run_type="monthly", year: int, month: int, payment_date: date | None = None,
                employee_id: int | None = None, termination_date: date | None = None, termination_reason: str | None = None,
-               branch_id=None, user_id=None, is_demo=False, notes=None) -> PayrollRun:
+               branch_id=None, user_id=None, is_demo=False, notes=None, period: int | None = None) -> PayrollRun:
     if run_type not in RUN_TYPES:
         raise BusinessError("Tipo de planilla inválido")
     if not 1 <= int(month) <= 12:
         raise BusinessError("Mes inválido")
     d1, d2 = month_bounds(year, month)
+    if run_type == "biweekly":
+        if period not in (1, 2):
+            raise BusinessError("Indique la quincena: 1 (del 1 al 15) o 2 (del 16 al fin de mes)")
+        d1, d2 = (d1, date(year, month, 15)) if period == 1 else (date(year, month, 16), d2)
+    else:
+        period = None
     if run_type == "aguinaldo":
         d1, d2 = date(year - 1, 12, 1), date(year, 11, 30)
         month = 12
@@ -178,14 +191,20 @@ def create_run(db: Session, company: Company, *, run_type="monthly", year: int, 
             raise BusinessError("La fecha de terminación es anterior a la contratación")
         year, month = termination_date.year, termination_date.month
         d1, d2 = month_bounds(year, month)[0], termination_date
-    if run_type == "monthly":
-        dup = db.scalar(select(PayrollRun).where(PayrollRun.company_id == company.id, PayrollRun.run_type == "monthly",
-                                                 PayrollRun.year == year, PayrollRun.month == month, PayrollRun.state != "cancelled",
-                                                 PayrollRun.branch_id.is_(branch_id) if branch_id is None else PayrollRun.branch_id == branch_id))
-        if dup:
-            raise BusinessError(f"Ya existe la planilla {dup.number} de {month:02d}/{year}; anúlela antes de crear otra")
+    if run_type in PERIODIC:
+        same = select(PayrollRun).where(PayrollRun.company_id == company.id, PayrollRun.run_type.in_(PERIODIC),
+                                        PayrollRun.year == year, PayrollRun.month == month, PayrollRun.state != "cancelled",
+                                        PayrollRun.branch_id.is_(branch_id) if branch_id is None else PayrollRun.branch_id == branch_id)
+        for dup in db.scalars(same):
+            if dup.run_type != run_type:
+                raise BusinessError(f"El mes {month:02d}/{year} ya tiene la {RUN_TYPES[dup.run_type].lower()} {dup.number}: "
+                                    "no se pueden mezclar planilla mensual y quincenal en el mismo mes")
+            if dup.run_type == "monthly" or dup.period == period:
+                raise BusinessError(f"Ya existe la planilla {dup.number} de {month:02d}/{year}; anúlela antes de crear otra")
+            if period == 2 and dup.period == 1 and dup.state == "draft":
+                raise BusinessError(f"Contabilice primero la 1.ª quincena ({dup.number}): el IR de la 2.ª se calcula sobre ella")
     cfg = config(company)
-    run = PayrollRun(company_id=company.id, number=_next_number(db, company.id, year), run_type=run_type, year=year, month=month,
+    run = PayrollRun(company_id=company.id, number=_next_number(db, company.id, year), run_type=run_type, year=year, month=month, period=period,
                      date_from=d1, date_to=d2, payment_date=payment_date or d2, branch_id=branch_id, created_by=user_id,
                      is_demo=is_demo, notes=notes, config_snapshot={k: v for k, v in cfg.items() if k != "legal_note"})
     if run_type == "settlement":
@@ -194,6 +213,8 @@ def create_run(db: Session, company: Company, *, run_type="monthly", year: int, 
                                "termination_reason": termination_reason}
     elif run_type == "aguinaldo":
         run.name = f"Décimo tercer mes {year} (dic {year - 1} – nov {year})"
+    elif run_type == "biweekly":
+        run.name = f"Planilla {'1.ª' if period == 1 else '2.ª'} quincena de {MONTHS[month - 1]} {year}"
     else:
         run.name = f"Planilla de {MONTHS[month - 1]} {year}"
     db.add(run)
@@ -214,7 +235,7 @@ def _eligible(db: Session, run: PayrollRun) -> list[Employee]:
         return [db.get(Employee, run.config_snapshot["employee_id"])]
     q = select(Employee).where(Employee.company_id == run.company_id, Employee.hire_date <= run.date_to)
     q = q.where((Employee.termination_date.is_(None)) | (Employee.termination_date >= run.date_from))
-    if run.run_type == "monthly":
+    if run.run_type in PERIODIC:
         # el mes de la liquidación lo paga la liquidación final
         q = q.where((Employee.termination_date.is_(None)) | (Employee.termination_date > run.date_to))
     if run.branch_id:
@@ -246,24 +267,30 @@ def compute_run(db: Session, company: Company, run: PayrollRun) -> PayrollRun:
 
 
 def _overlap_leave_days(db, emp, d1, d2, types, cfg) -> Decimal:
+    from .holidays import holiday_dates
+
     tot = ZERO
+    hol = holiday_dates(db, emp.company_id, d1, d2)
     for lv in db.scalars(select(Leave).where(Leave.employee_id == emp.id, Leave.state == "approved", Leave.leave_type.in_(types),
                                              Leave.date_from <= d2, Leave.date_to >= d1)):
-        tot += count_leave_days(max(lv.date_from, d1), min(lv.date_to, d2), cfg.get("leave_count_sundays", False))
+        tot += count_leave_days(max(lv.date_from, d1), min(lv.date_to, d2), cfg.get("leave_count_sundays", False), hol)
     return tot
 
 
 def _prior_ir(db, emp, run) -> tuple[Decimal, Decimal, int]:
-    q = select(Payslip).join(PayrollRun).where(Payslip.employee_id == emp.id, Payslip.year == run.year,
-                                               PayrollRun.state.in_(("posted", "paid")), PayrollRun.id != run.id,
-                                               PayrollRun.run_type.in_(("monthly", "settlement")))
+    """Base e IR ya retenidos en el año y número de meses distintos que cubren (las quincenas de un mes cuentan una vez;
+    el mes de la planilla actual se cuenta aparte)."""
+    q = select(Payslip, PayrollRun.month).join(PayrollRun).where(
+        Payslip.employee_id == emp.id, Payslip.year == run.year, PayrollRun.state.in_(("posted", "paid")), PayrollRun.id != run.id,
+        PayrollRun.run_type.in_(("monthly", "biweekly", "settlement")))
     base = tax = ZERO
-    months = 0
-    for s in db.scalars(q):
+    months = set()
+    for s, m in db.execute(q):
         base += D(s.ir_base)
         tax += D(s.ir)
-        months += 1
-    return base, tax, months
+        if m != run.month:
+            months.add(m)
+    return base, tax, len(months)
 
 
 def _compute_slip(db, run, emp: Employee, slip: Payslip, cfg, rate_pat, fresh):
@@ -277,21 +304,34 @@ def _compute_slip(db, run, emp: Employee, slip: Payslip, cfg, rate_pat, fresh):
     for f in ("salary", "overtime_pay", "vacation_pay", "aguinaldo", "severance"):
         setattr(slip, f, ZERO)
     detail: dict = {}
-    if run.run_type in ("monthly", "settlement"):
+    slip.holiday_hours = slip.holiday_pay = ZERO
+    if run.run_type in ("monthly", "biweekly", "settlement"):
+        from .holidays import holiday_dates
+
         start = max(run.date_from, emp.hire_date)
         days = Decimal(days360(start, run.date_to))
-        if run.run_type == "monthly":
-            days = min(days, Decimal(30))
+        full = Decimal(15) if run.run_type == "biweekly" else Decimal(30)
+        if run.run_type in PERIODIC:
+            days = min(days, full)
         unpaid = _overlap_leave_days(db, emp, start, run.date_to, ("unpaid",), cfg)
         subsidy = _overlap_leave_days(db, emp, start, run.date_to, ("sick", "maternity"), cfg)
         slip.unpaid_days = unpaid + subsidy
         slip.days_worked = max(ZERO, days - slip.unpaid_days)
-        slip.salary = salary if slip.days_worked >= 30 else money(daily * slip.days_worked)
+        if run.run_type == "biweekly":
+            slip.salary = money(salary / 2) if slip.days_worked >= 15 else money(daily * slip.days_worked)
+        else:
+            slip.salary = salary if slip.days_worked >= 30 else money(daily * slip.days_worked)
+        hol = holiday_dates(db, run.company_id, start, run.date_to)
+        atts = list(db.scalars(select(Attendance).where(Attendance.employee_id == emp.id, Attendance.date >= start,
+                                                         Attendance.date <= run.date_to)))
         if fresh:
-            slip.overtime_hours = D(db.scalar(select(func.coalesce(func.sum(Attendance.overtime_hours), 0)).where(
-                Attendance.employee_id == emp.id, Attendance.date >= start, Attendance.date <= run.date_to)))
+            slip.overtime_hours = sum((D(a.overtime_hours) for a in atts if a.date not in hol), ZERO)
+        # horas laboradas en feriado (jornada y extras de ese día): se pagan como extraordinarias, además del salario
+        slip.holiday_hours = sum((D(a.worked_hours) + D(a.overtime_hours) for a in atts if a.date in hol and a.status != "absent"), ZERO)
+        slip.holiday_pay = money(hourly * D(slip.holiday_hours) * D(cfg.get("holiday_factor", cfg["overtime_factor"])))
         slip.overtime_pay = money(hourly * D(slip.overtime_hours) * D(cfg["overtime_factor"]))
-        detail.update(daily_salary=money(daily), hourly_salary=money(hourly), subsidy_days=subsidy)
+        detail.update(daily_salary=money(daily), hourly_salary=money(hourly), subsidy_days=subsidy,
+                      holidays=[h.isoformat() for h in sorted(hol)])
     if run.run_type == "settlement":
         snap = run.config_snapshot
         end = date.fromisoformat(snap["termination_date"])
@@ -321,7 +361,7 @@ def _compute_slip(db, run, emp: Employee, slip: Payslip, cfg, rate_pat, fresh):
         slip.aguinaldo = money(best * min(ag_days, Decimal(360)) / 360)
         slip.overtime_hours = ZERO
         detail.update(aguinaldo_days=ag_days, aguinaldo_salary=money(best))
-    ordinary = D(slip.salary) + D(slip.overtime_pay) + D(slip.commissions) + D(slip.bonuses)
+    ordinary = D(slip.salary) + D(slip.overtime_pay) + D(slip.holiday_pay or 0) + D(slip.commissions) + D(slip.bonuses)
     slip.gross = money(ordinary + D(slip.vacation_pay) + D(slip.aguinaldo) + D(slip.severance))
     # INSS: salario ordinario y vacaciones; aguinaldo e indemnización no cotizan
     inss_base = ordinary + D(slip.vacation_pay)
@@ -341,9 +381,11 @@ def _compute_slip(db, run, emp: Employee, slip: Payslip, cfg, rate_pat, fresh):
     else:
         pbase, ptax, months = _prior_ir(db, emp, run)
         n = months + 1
-        projected = (pbase + D(slip.ir_base)) / n * 12
+        first_half = run.run_type == "biweekly" and run.period == 1
+        cur = D(slip.ir_base) * (2 if first_half else 1)  # 1.ª quincena: se proyecta el mes completo
+        projected = (pbase + cur) / n * 12
         due = annual_ir(projected, cfg["ir_brackets"]) / 12 * n
-        slip.ir = money(max(ZERO, due - ptax))
+        slip.ir = money(max(ZERO, (due - ptax) / 2 if first_half else due - ptax))
         detail.update(ir_method="Promedio acumulado (Reglamento LCT art. 19)", ir_months=n, ir_projected_annual=money(projected),
                       ir_prior=money(ptax))
     slip.net = money(D(slip.gross) - D(slip.inss_employee) - D(slip.ir) - D(slip.other_deductions))
@@ -351,8 +393,8 @@ def _compute_slip(db, run, emp: Employee, slip: Payslip, cfg, rate_pat, fresh):
         raise BusinessError(f"El neto de {emp.full_name} queda negativo; revise las deducciones")
     # Provisiones mensuales de prestaciones (8.33% vacaciones y aguinaldo; indemnización según antigüedad)
     slip.prov_vacation = slip.prov_aguinaldo = slip.prov_severance = ZERO
-    if run.run_type == "monthly" and cfg.get("provisions", True):
-        base = D(slip.salary) + D(slip.overtime_pay) + D(slip.commissions)
+    if run.run_type in PERIODIC and cfg.get("provisions", True):
+        base = D(slip.salary) + D(slip.overtime_pay) + D(slip.holiday_pay or 0) + D(slip.commissions)
         slip.prov_vacation = money(base * D(cfg["vacation_days_per_month"]) / 30)
         slip.prov_aguinaldo = money(base / 12)
         years = D(service_days(emp, run.date_to)) / 360
@@ -387,7 +429,7 @@ def journal_lines(db: Session, run: PayrollRun) -> list[dict]:
     tot = defaultdict(Decimal)
     for s in run.slips:
         g, cc = s.expense_group, s.cost_center_id
-        for concept, val in (("salary", s.salary), ("overtime", s.overtime_pay), ("commissions", s.commissions), ("bonuses", s.bonuses),
+        for concept, val in (("salary", s.salary), ("overtime", D(s.overtime_pay) + D(s.holiday_pay or 0)), ("commissions", s.commissions), ("bonuses", s.bonuses),
                              ("inss_employer", s.inss_employer), ("inatec", s.inatec), ("vacation", s.prov_vacation),
                              ("aguinaldo", s.prov_aguinaldo), ("severance", s.prov_severance)):
             exp[(g, concept, cc)] += D(val)
@@ -396,7 +438,7 @@ def journal_lines(db: Session, run: PayrollRun) -> list[dict]:
             tot[k] += D(getattr(s, k))
         for k in ("vacation_pay", "aguinaldo", "severance"):
             tot[(k, g, cc)] += D(getattr(s, k))
-    labels = {"salary": "Salarios", "overtime": "Horas extra", "commissions": "Comisiones", "bonuses": "Bonificaciones",
+    labels = {"salary": "Salarios", "overtime": "Horas extra y feriados laborados", "commissions": "Comisiones", "bonuses": "Bonificaciones",
               "inss_employer": "INSS patronal", "inatec": "INATEC 2%", "vacation": "Provisión vacaciones",
               "aguinaldo": "Provisión aguinaldo", "severance": "Provisión indemnización"}
     lines = []
@@ -448,7 +490,7 @@ def post_run(db: Session, company: Company, run: PayrollRun, user_id=None) -> Jo
         raise BusinessError("La planilla no tiene empleados")
     compute_run(db, company, run)
     lines = journal_lines(db, run)
-    e = ledger.create_and_post(db, company.id, date_=run.payment_date if run.run_type != "monthly" else run.date_to,
+    e = ledger.create_and_post(db, company.id, date_=run.payment_date if run.run_type not in PERIODIC else run.date_to,
                                description=f"{run.name} ({run.number})", lines=lines, journal_type="payroll", reference=run.number,
                                branch_id=run.branch_id, origin="payroll", origin_model="PayrollRun", origin_id=run.id,
                                is_demo=run.is_demo, user_id=user_id)

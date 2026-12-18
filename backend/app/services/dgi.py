@@ -2,7 +2,8 @@
 
 Se calcula desde las facturas, pagos y asientos registrados:
   * IVA: débito fiscal (ventas) − crédito fiscal (compras) del mes, por código de impuesto.
-  * Retenciones IR efectuadas a proveedores (2%, 10%…) en los pagos del mes, con detalle por proveedor.
+  * Retenciones IR efectuadas a proveedores (2%, 10%…) en los pagos del mes, con detalle por proveedor, y retenciones
+    IR de rentas del trabajo de las planillas contabilizadas del mes (código IR-SALARIOS).
   * Anticipo IR (pago mínimo) del mes, menos retenciones IR que nos efectuaron los clientes.
   * Impuesto municipal (IMI) y retención municipal: se informan aparte (se declaran en la alcaldía, no en la VET).
 
@@ -125,6 +126,9 @@ def monthly(db: Session, company: Company, year: int, month: int) -> dict:
                                     "base": base, "withheld": amt_nio, "renglon": renglones.get(code, "")})
                 else:
                     wh_suffered[code] += amt_nio
+    # Retenciones IR de rentas del trabajo (planillas contabilizadas del mes)
+    from .payroll_reports import ir_withholdings
+    wh_made += ir_withholdings(db, company, year, month)
     for r in wh_made:
         if len(r["ruc"]) != 14:
             warnings.append(f"Retención a «{r['partner']}»: el RUC/cédula debe tener 14 caracteres para la VET (tiene {len(r['ruc'])})")
@@ -151,7 +155,7 @@ def monthly(db: Session, company: Company, year: int, month: int) -> dict:
         {"concept": f"Anticipo IR {adv['rate']}% sobre ingresos brutos C$ {D(adv['base']):,.2f}", "amount": D(adv["amount"])},
         {"concept": "(−) Retenciones IR que nos efectuaron clientes", "amount": suffered_ir},
         {"concept": "Anticipo IR a pagar", "amount": adv_payable, "_bold": True},
-        {"concept": "Retenciones IR en la fuente efectuadas a terceros (a enterar)", "amount": total_wh, "_bold": True},
+        {"concept": "Retenciones IR en la fuente efectuadas a proveedores y en planilla (a enterar)", "amount": total_wh, "_bold": True},
     ]
     total_dgi = money(max(vat_balance, ZERO) + adv_payable + total_wh)
     summary.append({"concept": "TOTAL A PAGAR A LA DGI", "amount": total_dgi, "_bold": True})
@@ -159,7 +163,7 @@ def monthly(db: Session, company: Company, year: int, month: int) -> dict:
             "due_date": date(year + (month == 12), month % 12 + 1, 15),
             "vat_sales": vat_rows("sale"), "vat_purchases": vat_rows("purchase"), "vat_debit": debit, "vat_credit": credit,
             "vat_balance": vat_balance, "withholdings": wh_made,
-            "withholdings_by_code": [{"code": k, "name": taxes[k].name, "renglon": renglones.get(k, ""), **{kk: (money(vv) if isinstance(vv, Decimal) else vv) for kk, vv in v.items()}}
+            "withholdings_by_code": [{"code": k, "name": taxes[k].name if k in taxes else "IR rentas del trabajo (planilla)", "renglon": renglones.get(k, ""), **{kk: (money(vv) if isinstance(vv, Decimal) else vv) for kk, vv in v.items()}}
                                      for k, v in sorted(wh_by_code.items())],
             "withholdings_suffered": [{"code": k, "name": taxes[k].name if k in taxes else k, "amount": money(v)} for k, v in sorted(wh_suffered.items())],
             "advance": adv, "advance_payable": adv_payable, "municipal_withholdings": [{"code": k, "amount": money(v)} for k, v in municipal.items()],

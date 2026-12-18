@@ -12,8 +12,10 @@ from ..core.deps import Ctx, require
 from ..core.errors import BusinessError, NotFound
 from ..core.money import ZERO, D, money
 from ..models import BankAccount, Branch, Company, CostCenter
-from ..models.hr import EXPENSE_GROUPS, Attendance, Department, Employee, Leave, PayrollRun, Payslip
+from ..models.hr import EXPENSE_GROUPS, Attendance, Department, Employee, Holiday, Leave, PayrollRun, Payslip
+from ..services import holidays as hol_svc
 from ..services import payroll as svc
+from ..services import payroll_reports as rep_svc
 from ..services.excel import to_xlsx
 from .common import parse_date, to_dict, xlsx_response
 
@@ -284,7 +286,7 @@ def hr_summary(ctx: Ctx = Depends(require("hr.read"))):
         out["by_department"] = svc.employees_dept_summary(ctx.db, cid)
         out["monthly_salaries"] = money(ctx.db.scalar(select(func.coalesce(func.sum(Employee.monthly_salary), 0)).where(
             Employee.company_id == cid, Employee.state == "active")))
-        last = ctx.db.scalar(select(PayrollRun).where(PayrollRun.company_id == cid, PayrollRun.run_type == "monthly",
+        last = ctx.db.scalar(select(PayrollRun).where(PayrollRun.company_id == cid, PayrollRun.run_type.in_(svc.PERIODIC),
                                                       PayrollRun.state.in_(("posted", "paid"))).order_by(PayrollRun.date_to.desc()))
         if last:
             out["last_run"] = {"id": last.id, "name": last.name, **_totals(last)}
@@ -296,6 +298,7 @@ class RunIn(BaseModel):
     run_type: str = "monthly"
     year: int = Field(ge=2000, le=2100)
     month: int = Field(1, ge=1, le=12)
+    period: int | None = Field(None, ge=1, le=2)  # quincena (solo planilla quincenal)
     payment_date: date | None = None
     employee_id: int | None = None
     termination_date: date | None = None
@@ -311,7 +314,7 @@ class SlipIn(BaseModel):
     other_deductions: Decimal = Field(Decimal(0), ge=0)
 
 
-TOTAL_FIELDS = ("salary", "overtime_pay", "commissions", "bonuses", "vacation_pay", "aguinaldo", "severance", "gross", "inss_employee",
+TOTAL_FIELDS = ("salary", "overtime_pay", "holiday_pay", "commissions", "bonuses", "vacation_pay", "aguinaldo", "severance", "gross", "inss_employee",
                 "ir", "other_deductions", "net", "inss_employer", "inatec", "prov_vacation", "prov_aguinaldo", "prov_severance")
 
 
@@ -454,7 +457,7 @@ def export_run(rid: int, ctx: Ctx = Depends(require("payroll.read"))):
     run = _run(ctx, rid)
     cols = [("employee_code", "Código"), ("employee_name", "Empleado"), ("identification", "Cédula"), ("inss_number", "No. INSS"),
             ("department_name", "Departamento"), ("days_worked", "Días"), ("salary", "Salario"), ("overtime_hours", "Horas extra"),
-            ("overtime_pay", "Pago horas extra"), ("commissions", "Comisiones"), ("bonuses", "Bonificaciones"),
+            ("overtime_pay", "Pago horas extra"), ("holiday_hours", "Horas en feriado"), ("holiday_pay", "Pago feriados"), ("commissions", "Comisiones"), ("bonuses", "Bonificaciones"),
             ("vacation_pay", "Vacaciones"), ("aguinaldo", "Aguinaldo"), ("severance", "Indemnización"), ("gross", "Total devengado"),
             ("inss_employee", "INSS laboral"), ("ir", "IR"), ("other_deductions", "Otras deducciones"), ("net", "Neto a recibir"),
             ("inss_employer", "INSS patronal"), ("inatec", "INATEC")]
@@ -521,7 +524,7 @@ def _save_attendance(ctx: Ctx, data: AttendanceIn) -> Attendance:
     if data.date < e.hire_date or (e.termination_date and data.date > e.termination_date):
         raise BusinessError(f"{e.full_name} no estaba contratado(a) en esa fecha")
     locked = ctx.db.scalar(select(PayrollRun.number).join(Payslip).where(
-        Payslip.employee_id == e.id, PayrollRun.run_type == "monthly", PayrollRun.state.in_(("posted", "paid")),
+        Payslip.employee_id == e.id, PayrollRun.run_type.in_(svc.PERIODIC), PayrollRun.state.in_(("posted", "paid")),
         PayrollRun.date_from <= data.date, PayrollRun.date_to >= data.date))
     if locked:
         raise BusinessError(f"Ese día ya se pagó en la planilla {locked}; no se puede modificar la asistencia")
@@ -645,7 +648,9 @@ def request_leave(data: LeaveIn, ctx: Ctx = Depends(require("leaves.request"))):
     if overlap:
         raise BusinessError(f"Se cruza con otra ausencia del {overlap.date_from:%d/%m/%Y} al {overlap.date_to:%d/%m/%Y}")
     cfg = svc.config(ctx.company)
-    days = money(data.days) if data.days else svc.count_leave_days(data.date_from, data.date_to, cfg.get("leave_count_sundays", False))
+    days = money(data.days) if data.days else svc.count_leave_days(
+        data.date_from, data.date_to, cfg.get("leave_count_sundays", False),
+        hol_svc.holiday_dates(ctx.db, ctx.company_id, data.date_from, data.date_to))
     if days <= 0:
         raise BusinessError("El rango no contiene días laborables")
     l = Leave(company_id=ctx.company_id, employee_id=e.id, leave_type=data.leave_type, date_from=data.date_from, date_to=data.date_to,
@@ -658,7 +663,7 @@ def request_leave(data: LeaveIn, ctx: Ctx = Depends(require("leaves.request"))):
 def _locked_by_payroll(ctx, l: Leave):
     if l.leave_type in ("unpaid", "sick", "maternity"):
         n = ctx.db.scalar(select(PayrollRun.number).join(Payslip).where(
-            Payslip.employee_id == l.employee_id, PayrollRun.state.in_(("posted", "paid")), PayrollRun.run_type == "monthly",
+            Payslip.employee_id == l.employee_id, PayrollRun.state.in_(("posted", "paid")), PayrollRun.run_type.in_(svc.PERIODIC),
             PayrollRun.date_from <= l.date_to, PayrollRun.date_to >= l.date_from))
         if n:
             raise BusinessError(f"El período ya se pagó en la planilla {n}; registre el ajuste en la próxima planilla")
@@ -704,3 +709,88 @@ def cancel_leave(lid: int, ctx: Ctx = Depends(require("leaves.request"))):
     l.state = "cancelled"
     ctx.db.commit()
     return _leave_dict(l)
+
+
+
+# =================================================================== FERIADOS
+class HolidayIn(BaseModel):
+    date: date
+    name: str = Field(min_length=2, max_length=160)
+    scope: str = "local"
+    paid: bool = True
+
+
+def _holiday_dict(h: Holiday) -> dict:
+    return {"id": h.id, "date": h.date, "name": h.name, "scope": h.scope, "scope_label": hol_svc.SCOPES.get(h.scope, h.scope),
+            "paid": h.paid, "weekday": ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"][h.date.weekday()]}
+
+
+@employees_router.get("/holidays")
+def list_holidays(year: int | None = None, ctx: Ctx = Depends(require("hr.read"))):
+    y = year or date.today().year
+    if hol_svc.ensure_year(ctx.db, ctx.company_id, y):
+        ctx.db.commit()
+    rows = ctx.db.scalars(select(Holiday).where(Holiday.company_id == ctx.company_id, Holiday.date >= date(y, 1, 1),
+                                                Holiday.date <= date(y, 12, 31)).order_by(Holiday.date))
+    return {"year": y, "items": [_holiday_dict(h) for h in rows], "scopes": hol_svc.SCOPES,
+            "legal_note": "Feriados nacionales: Código del Trabajo art. 66 reformado por Ley 1272 (vigente 20/01/2026) y 30 de mayo. "
+                          "Las horas laboradas en feriado se pagan como extraordinarias. Agregue los feriados locales de su municipio."}
+
+
+@employees_router.post("/holidays")
+def create_holiday(data: HolidayIn, ctx: Ctx = Depends(require("hr.write"))):
+    h = hol_svc.save(ctx.db, ctx.company_id, data.model_dump())
+    ctx.db.commit()
+    return _holiday_dict(h)
+
+
+@employees_router.put("/holidays/{hid}")
+def update_holiday(hid: int, data: HolidayIn, ctx: Ctx = Depends(require("hr.write"))):
+    h = _get(ctx, Holiday, hid, "Feriado")
+    hol_svc.save(ctx.db, ctx.company_id, data.model_dump(), h)
+    ctx.db.commit()
+    return _holiday_dict(h)
+
+
+@employees_router.delete("/holidays/{hid}")
+def delete_holiday(hid: int, ctx: Ctx = Depends(require("hr.write"))):
+    h = _get(ctx, Holiday, hid, "Feriado")
+    ctx.db.delete(h)
+    ctx.db.commit()
+    return {"ok": True}
+
+
+# =================================================================== REPORTES INSS (SIE) Y DGI (VET)
+def _ym(year, month):
+    t = date.today()
+    y, m = year or t.year, month or t.month
+    if not 1 <= m <= 12:
+        raise BusinessError("Mes inválido")
+    return y, m
+
+
+@payroll_router.get("/reports/inss")
+def inss_report(year: int | None = None, month: int | None = None, format: str | None = None,
+                ctx: Ctx = Depends(require("payroll.read"))):
+    y, m = _ym(year, month)
+    d = rep_svc.inss_report(ctx.db, ctx.company, y, m)
+    if format == "xlsx":
+        ctx.require("data.export")
+        return xlsx_response(rep_svc.inss_xlsx(ctx.company, d), f"INSS_SIE_{y}_{m:02d}.xlsx")
+    return d
+
+
+@payroll_router.get("/reports/vet")
+def vet_report(year: int | None = None, month: int | None = None, format: str | None = None,
+               ctx: Ctx = Depends(require("payroll.read"))):
+    y, m = _ym(year, month)
+    rows = rep_svc.ir_withholdings(ctx.db, ctx.company, y, m)
+    label = f"{svc.MONTHS[m - 1]} {y}"
+    if format == "xlsx":
+        ctx.require("data.export")
+        return xlsx_response(rep_svc.vet_xlsx(ctx.company, rows, label), f"VET_IR_salarios_{y}_{m:02d}.xlsx")
+    warnings = [f"{r['partner']}: la cédula debe tener 14 caracteres para la VET (tiene {len(r['ruc'])})" for r in rows if len(r["ruc"]) != 14]
+    if rows and not rows[0]["renglon"]:
+        warnings.append(f"Configure el código de renglón VET para {rep_svc.VET_CODE} en DGI > Configuración")
+    return {"year": y, "month": m, "period_label": label, "rows": rows, "warnings": warnings,
+            "total": money(sum((r["withheld"] for r in rows), ZERO))}

@@ -76,6 +76,19 @@ class Attendance(Base, CompanyScoped, DemoFlag):
     notes: Mapped[str | None] = mapped_column(String(300))
 
 
+class Holiday(Base, CompanyScoped):
+    """Feriado: nacional (Código del Trabajo art. 66, Ley 1272), local (fiestas patronales del municipio) o de la empresa.
+    No se descuenta de vacaciones y las horas trabajadas en él se pagan como extraordinarias."""
+
+    __tablename__ = "hr_holidays"
+    __table_args__ = (UniqueConstraint("company_id", "date"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    date: Mapped[_dt.date] = mapped_column(Date, index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    scope: Mapped[str] = mapped_column(String(10), default="national")  # national/local/company
+    paid: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
 class Leave(Base, CompanyScoped, DemoFlag):
     """Ausencia: vacaciones, permiso con o sin goce de salario, subsidio INSS, maternidad."""
 
@@ -103,6 +116,8 @@ class PayrollRun(Base, CompanyScoped, DemoFlag):
     run_type: Mapped[str] = mapped_column(String(12), default="monthly")  # monthly/aguinaldo/settlement
     year: Mapped[int] = mapped_column(Integer)
     month: Mapped[int] = mapped_column(Integer)
+    # Planilla quincenal: 1 = del 1 al 15, 2 = del 16 al fin de mes (None en mensual, aguinaldo y liquidación)
+    period: Mapped[int | None] = mapped_column(Integer)
     date_from: Mapped[_dt.date] = mapped_column(Date)
     date_to: Mapped[_dt.date] = mapped_column(Date)
     payment_date: Mapped[_dt.date] = mapped_column(Date)
@@ -139,6 +154,9 @@ class Payslip(Base, DemoFlag):
     # Resultados del cálculo
     salary: Mapped[Decimal] = mapped_column(MONEY, default=0)
     overtime_pay: Mapped[Decimal] = mapped_column(MONEY, default=0)
+    # Horas trabajadas en feriados y su pago (como horas extraordinarias, Código del Trabajo arts. 62 y 66)
+    holiday_hours: Mapped[Decimal | None] = mapped_column(HOURS, default=0)
+    holiday_pay: Mapped[Decimal | None] = mapped_column(MONEY, default=0)
     vacation_pay: Mapped[Decimal] = mapped_column(MONEY, default=0)
     aguinaldo: Mapped[Decimal] = mapped_column(MONEY, default=0)
     severance: Mapped[Decimal] = mapped_column(MONEY, default=0)

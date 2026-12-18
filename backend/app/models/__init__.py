@@ -6,7 +6,7 @@ from .partners import Partner  # noqa
 from .invoicing import Invoice, InvoiceLine, Payment, PaymentAllocation  # noqa
 from .banking import BankAccount, BankStatement, BankStatementLine  # noqa
 from .assets import DepreciationLine, FixedAsset  # noqa
-from .hr import Attendance, Department, Employee, Leave, PayrollRun, Payslip  # noqa
+from .hr import Attendance, Department, Employee, Holiday, Leave, PayrollRun, Payslip  # noqa
 from .collab import CompanyApp, Dashboard, Message, Notification  # noqa
 from .calendar import CalendarAttendee, CalendarEvent, GoogleAccount  # noqa
 from .finance import CashPlanItem, FinInstrument, FinMovement, Vault, VaultCount, VaultMovement  # noqa
