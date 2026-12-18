@@ -38,8 +38,7 @@ export default function Profile() {
           <Field label="Confirmar nueva contraseña"><input type="password" className="input" autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} /></Field>
           {pw.confirm && pw.confirm !== pw.new_password && <p className="text-xs text-rose-600">Las contraseñas no coinciden.</p>}
           <button className="btn-primary" disabled={!pw.current_password || !pw.new_password || pw.new_password !== pw.confirm || pwd.isPending} onClick={() => pwd.mutate(undefined)}>Cambiar contraseña</button>
-          <TwoFactorCard />
-      </div>
+        </div>
         <TwoFactorCard />
       </div>
     </div>
