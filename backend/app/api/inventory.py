@@ -260,10 +260,17 @@ def moves(product_id: int | None = None, warehouse_id: int | None = None, move_t
           date_to: date | None = None, q: str | None = None, limit: int = Query(300, le=3000), ctx: Ctx = Depends(require("products.read"))):
     s = (select(StockMove, Product, Warehouse).join(Product, StockMove.product_id == Product.id)
          .join(Warehouse, StockMove.warehouse_id == Warehouse.id).where(StockMove.company_id == ctx.company_id))
-    for cond, val in ((StockMove.product_id == product_id, product_id), (StockMove.warehouse_id == warehouse_id, warehouse_id),
-                      (StockMove.move_type == move_type, move_type), (StockMove.date >= date_from, date_from), (StockMove.date <= date_to, date_to)):
-        if val:
-            s = s.where(cond)
+    # las condiciones se construyen solo con filtros presentes (comparar una fecha con None no es válido en SQLAlchemy)
+    if product_id:
+        s = s.where(StockMove.product_id == product_id)
+    if warehouse_id:
+        s = s.where(StockMove.warehouse_id == warehouse_id)
+    if move_type:
+        s = s.where(StockMove.move_type == move_type)
+    if date_from:
+        s = s.where(StockMove.date >= date_from)
+    if date_to:
+        s = s.where(StockMove.date <= date_to)
     if q:
         s = s.where(or_(Product.name.ilike(f"%{q}%"), Product.code.ilike(f"%{q}%"), StockMove.reference.ilike(f"%{q}%")))
     lots = {l.id: l.name for l in ctx.db.scalars(select(Lot).where(Lot.company_id == ctx.company_id))}
