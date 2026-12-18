@@ -8,6 +8,7 @@ from ..core.db import Base
 from .base import CompanyScoped, DemoFlag, TimestampMixin
 
 EVENT_KINDS = {"meeting": "Reunión", "call": "Llamada", "deadline": "Vencimiento", "task": "Tarea", "other": "Otro"}
+RECURRENCE_FREQ = {"daily": "Diaria", "weekly": "Semanal", "monthly": "Mensual"}
 RESPONSES = {"pending": "Sin responder", "accepted": "Asistirá", "declined": "No asistirá", "tentative": "Tal vez"}
 
 
@@ -33,6 +34,13 @@ class CalendarEvent(Base, CompanyScoped, DemoFlag):
     meet_provider: Mapped[str | None] = mapped_column(String(10))
     google_event_id: Mapped[str | None] = mapped_column(String(200))
     google_html_link: Mapped[str | None] = mapped_column(String(500))
+    # Recordatorio también por correo a los participantes con correo (además de la notificación interna)
+    reminder_email: Mapped[bool | None] = mapped_column(Boolean, default=True)
+    # Reuniones recurrentes: cada ocurrencia es un evento; series_id = id de la primera ocurrencia (la "maestra"),
+    # que guarda la regla en recurrence: {"freq": daily|weekly|monthly, "interval": n, "until": "AAAA-MM-DD", "count": n,
+    # "weekdays": [0..6]}
+    series_id: Mapped[int | None] = mapped_column(ForeignKey("calendar_events.id", ondelete="SET NULL"), index=True)
+    recurrence: Mapped[dict | None] = mapped_column(JSON)
     attendees: Mapped[list["CalendarAttendee"]] = relationship(back_populates="event", cascade="all, delete-orphan",
                                                                order_by="CalendarAttendee.id")
 

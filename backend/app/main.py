@@ -36,7 +36,15 @@ async def lifespan(_app):
         log.warning("SYSTRA_SECRET_KEY usa el valor por defecto: válido solo para desarrollo")
     if settings.auto_init:
         init_db()
+    task = None
+    if settings.scheduler_enabled:
+        import asyncio
+
+        from .services.scheduler import run_forever
+        task = asyncio.create_task(run_forever())
     yield
+    if task:
+        task.cancel()
 
 
 app = FastAPI(lifespan=lifespan, title="SyStra ERP API", version=settings.version,

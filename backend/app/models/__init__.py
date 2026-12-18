@@ -15,3 +15,4 @@ from .operations import (  # noqa
     Bom, DeliveryRoute, Lead, Lot, Picking, PosOrder, PosSession, Pricelist, Product, ProductionOrder, PurchaseOrder,
     PurchaseOrderLine, SaleOrder, SaleOrderLine, StockMove, StockQuant, Vehicle, Warehouse,
 )
+from .mail import EmailOutbox  # noqa

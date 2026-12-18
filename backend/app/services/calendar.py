@@ -1,4 +1,5 @@
 """Lógica de la app Calendario: reuniones, participantes, recordatorios, Google Meet y datos de demostración."""
+import calendar as _cal
 import re
 from datetime import date, datetime, time, timedelta, timezone
 
@@ -7,8 +8,9 @@ from sqlalchemy.orm import Session
 
 from ..core.errors import BusinessError, Forbidden, NotFound
 from ..models import Company, JournalEntry, Partner, User, UserCompany
-from ..models.calendar import EVENT_KINDS, RESPONSES, CalendarAttendee, CalendarEvent
+from ..models.calendar import EVENT_KINDS, RECURRENCE_FREQ, RESPONSES, CalendarAttendee, CalendarEvent
 from . import google_calendar as gcal
+from . import mailer
 from .notify import notify
 
 NI_TZ = timezone(timedelta(hours=-6))  # Nicaragua: UTC-6 todo el año (sin horario de verano)
@@ -64,6 +66,8 @@ def serialize(db: Session, ev: CalendarEvent, user: User, perms: set[str], names
             "state": ev.state, "reminder_minutes": ev.reminder_minutes, "meet_link": ev.meet_link, "meet_provider": ev.meet_provider,
             "google_event_id": ev.google_event_id, "google_html_link": ev.google_html_link, "is_demo": ev.is_demo,
             "can_edit": can_edit(ev, user, perms), "my_response": me.response if me else None,
+            "reminder_email": ev.reminder_email is not False, "series_id": ev.series_id,
+            "recurrence": _series_rule(db, ev), "recurrence_label": recurrence_label(_series_rule(db, ev)),
             "attendees": [{"id": a.id, "user_id": a.user_id, "partner_id": a.partner_id, "name": a.name, "email": a.email,
                            "response": a.response, "response_label": RESPONSES.get(a.response, a.response)} for a in ev.attendees]}
 
@@ -144,6 +148,116 @@ def _validate(data: dict):
     return title, start, end, link or None
 
 
+# ------------------------------------------------------------------ recurrencia
+MAX_OCCURRENCES = 104
+WEEKDAYS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+ICS_DAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+
+
+def _series_rule(db: Session, ev: CalendarEvent) -> dict | None:
+    if ev.recurrence:
+        return ev.recurrence
+    if ev.series_id and ev.series_id != ev.id:
+        master = db.get(CalendarEvent, ev.series_id)
+        return master.recurrence if master else None
+    return None
+
+
+def recurrence_label(r: dict | None) -> str | None:
+    if not r:
+        return None
+    n = int(r.get("interval") or 1)
+    unit = {"daily": ("día", "días"), "weekly": ("semana", "semanas"), "monthly": ("mes", "meses")}[r["freq"]]
+    txt = f"Cada {unit[0]}" if n == 1 else f"Cada {n} {unit[1]}"
+    if r["freq"] == "weekly" and r.get("weekdays"):
+        txt += " (" + ", ".join(WEEKDAYS[d] for d in sorted(r["weekdays"])) + ")"
+    total = r.get("occurrences")
+    if total:
+        txt += f" · {total} ocurrencias"
+    if r.get("until"):
+        txt += f" hasta {date.fromisoformat(r['until']):%d/%m/%Y}"
+    return txt
+
+
+def normalize_recurrence(r: dict | None, start: datetime) -> dict | None:
+    if not r or not r.get("freq"):
+        return None
+    freq = r["freq"]
+    if freq not in RECURRENCE_FREQ:
+        raise BusinessError("Frecuencia de repetición inválida (diaria, semanal o mensual)")
+    interval = int(r.get("interval") or 1)
+    if not 1 <= interval <= 12:
+        raise BusinessError("El intervalo de repetición debe estar entre 1 y 12")
+    local_start = utc(start).astimezone(NI_TZ).date()
+    until = r.get("until")
+    until = date.fromisoformat(str(until)[:10]) if until else None
+    count = int(r["count"]) if r.get("count") else None
+    if until and until < local_start:
+        raise BusinessError("La fecha final de la repetición es anterior al inicio")
+    if count is not None and not 2 <= count <= MAX_OCCURRENCES:
+        raise BusinessError(f"El número de repeticiones debe estar entre 2 y {MAX_OCCURRENCES}")
+    if not until and not count:
+        until = local_start + timedelta(days=365)  # sin fin indicado: un año
+    weekdays = sorted({int(d) for d in (r.get("weekdays") or [])}) if freq == "weekly" else []
+    if any(not 0 <= d <= 6 for d in weekdays):
+        raise BusinessError("Día de la semana inválido")
+    if freq == "weekly" and not weekdays:
+        weekdays = [local_start.weekday()]
+    return {"freq": freq, "interval": interval, "until": until.isoformat() if until else None, "count": count, "weekdays": weekdays}
+
+
+def occurrence_starts(start: datetime, rule: dict) -> list[datetime]:
+    """Inicios de todas las ocurrencias (la primera es el propio inicio), en hora local de Nicaragua."""
+    loc = utc(start).astimezone(NI_TZ)
+    d0, t0 = loc.date(), loc.timetz()
+    until = date.fromisoformat(rule["until"]) if rule.get("until") else None
+    limit = min(rule.get("count") or MAX_OCCURRENCES, MAX_OCCURRENCES)
+    n = rule["interval"]
+    days: list[date] = []
+
+    def push(d: date) -> bool:
+        if d < d0:
+            return True
+        if (until and d > until) or len(days) >= limit:
+            return False
+        days.append(d)
+        return True
+
+    if rule["freq"] == "daily":
+        k = 0
+        while push(d0 + timedelta(days=k * n)):
+            k += 1
+    elif rule["freq"] == "weekly":
+        monday, k, going = d0 - timedelta(days=d0.weekday()), 0, True
+        while going:
+            for wd in rule["weekdays"]:
+                if not push(monday + timedelta(days=k * 7 * n + wd)):
+                    going = False
+                    break
+            k += 1
+    else:  # mensual: mismo día del mes (último día si el mes es más corto)
+        k = 0
+        while True:
+            y, m = divmod(d0.month - 1 + k * n, 12)
+            y, m = d0.year + y, m + 1
+            if not push(date(y, m, min(d0.day, _cal.monthrange(y, m)[1]))):
+                break
+            k += 1
+    if not days or days[0] != d0:
+        days.insert(0, d0)  # la primera ocurrencia siempre es la fecha indicada
+        days = days[:limit]
+    return [datetime.combine(d, t0).astimezone(timezone.utc) for d in days]
+
+
+def series_members(db: Session, ev: CalendarEvent, following_only=True) -> list[CalendarEvent]:
+    if not ev.series_id:
+        return [ev]
+    q = select(CalendarEvent).where(CalendarEvent.series_id == ev.series_id, CalendarEvent.company_id == ev.company_id)
+    if following_only:
+        q = q.where(CalendarEvent.start_at >= ev.start_at)
+    return list(db.scalars(q.order_by(CalendarEvent.start_at)))
+
+
 def _link(ev):
     return f"/calendario?evento={ev.id}"
 
@@ -203,12 +317,83 @@ def save_event(db: Session, cid: int, user: User, perms: set[str], data: dict, e
             gcal.push_event(db, acct, ev, with_meet=want_meet)
         except BusinessError as e:
             warning = f"El evento se guardó en SyStra, pero no se sincronizó con Google: {e.message}"
+    ev.reminder_email = bool(data.get("reminder_email", True))
+    rule = normalize_recurrence(data.get("recurrence"), start) if creating else None
+    extra = 0
+    if rule:
+        starts = occurrence_starts(start, rule)
+        rule["occurrences"] = len(starts)
+        ev.recurrence, ev.series_id = rule, ev.id
+        for st in starts[1:]:
+            occ = CalendarEvent(company_id=cid, organizer_id=ev.organizer_id, is_demo=is_demo, attendees=[], series_id=ev.id)
+            db.add(occ)
+            _copy_fields(ev, occ, st)
+            _attendees(db, cid, occ, items)
+            extra += 1
+        db.flush()
+    elif not creating and data.get("scope") == "following" and ev.series_id:
+        for occ in series_members(db, ev):
+            if occ.id == ev.id or occ.state == "cancelled":
+                continue
+            loc = utc(occ.start_at).astimezone(NI_TZ).date()
+            st = datetime.combine(loc, utc(ev.start_at).astimezone(NI_TZ).timetz()).astimezone(timezone.utc)
+            _copy_fields(ev, occ, st)
+            _attendees(db, cid, occ, items)
+            extra += 1
+        db.flush()
     if creating:
-        _notify_attendees(db, ev, user.id, f"Nueva reunión: {ev.title}", f"{user.full_name} lo invitó · {_when(ev)}")
+        label = recurrence_label(rule)
+        _notify_attendees(db, ev, user.id, f"Nueva reunión{' recurrente' if rule else ''}: {ev.title}",
+                          f"{user.full_name} lo invitó · {_when(ev)}" + (f" · {label}" if label else ""))
+        if data.get("send_invitations", True):
+            _email_attendees(db, ev, user, "invitation", f"Invitación: {ev.title} — {_when(ev)}",
+                             f"{user.full_name} lo invita a «{ev.title}».", with_ics=True)
     elif moved:
         _notify_attendees(db, ev, user.id, f"Reunión reprogramada: {ev.title}", f"Nueva fecha: {_when(ev)}", "warning")
+        if data.get("send_invitations", True):
+            _email_attendees(db, ev, user, "invitation", f"Reunión reprogramada: {ev.title} — {_when(ev)}",
+                             f"{user.full_name} cambió la fecha de «{ev.title}».", with_ics=True)
     db.flush()
     return ev, warning
+
+
+def _copy_fields(src: CalendarEvent, dst: CalendarEvent, start: datetime):
+    """Copia los datos de una ocurrencia a otra de la misma serie, con su propio inicio y la misma duración."""
+    dur = utc(src.end_at) - utc(src.start_at)
+    for f in ("title", "description", "location", "kind", "all_day", "visibility", "reminder_minutes", "reminder_email"):
+        setattr(dst, f, getattr(src, f))
+    if src.meet_provider == "manual" or not src.meet_provider:
+        dst.meet_link, dst.meet_provider = src.meet_link, src.meet_provider
+    dst.start_at, dst.end_at = start, start + dur
+    dst.reminder_sent = start <= now()
+
+
+def _email_body(ev: CalendarEvent, intro: str) -> str:
+    rule = recurrence_label(ev.recurrence)
+    parts = [intro, "", f"Fecha: {_when(ev)}" + ("" if ev.all_day else f" a {utc(ev.end_at).astimezone(NI_TZ):%I:%M %p}") + " (hora de Nicaragua)"]
+    if rule:
+        parts.append(f"Repetición: {rule}")
+    if ev.location:
+        parts.append(f"Lugar: {ev.location}")
+    if ev.meet_link:
+        parts.append(f"Videollamada: {ev.meet_link}")
+    if ev.description:
+        parts += ["", ev.description]
+    parts += ["", f"Ver en SyStra: {mailer.link(_link(ev))}"]
+    return "\n".join(parts)
+
+
+def _email_attendees(db: Session, ev: CalendarEvent, actor: User | None, category: str, subject: str, intro: str,
+                     with_ics=False, include_organizer=False):
+    company = db.get(Company, ev.company_id)
+    ics = to_ics(ev, company, method="REQUEST") if with_ics else None
+    for a in ev.attendees:
+        if not a.email or a.response == "declined":
+            continue
+        if not include_organizer and ((actor and a.user_id == actor.id) or a.user_id == ev.organizer_id):
+            continue
+        mailer.queue(db, to=a.email, to_name=a.name, subject=subject, body=_email_body(ev, intro), company_id=ev.company_id,
+                     ics=ics, category=category, ref=f"calendar_event:{ev.id}")
 
 
 def create_meet(db: Session, ev: CalendarEvent, user: User, perms: set[str]) -> CalendarEvent:
@@ -232,10 +417,22 @@ def create_meet(db: Session, ev: CalendarEvent, user: User, perms: set[str]) -> 
     return ev
 
 
-def cancel_event(db: Session, ev: CalendarEvent, user: User, perms: set[str]) -> str | None:
+def cancel_event(db: Session, ev: CalendarEvent, user: User, perms: set[str], scope: str = "this") -> str | None:
     check_edit(ev, user, perms)
     if ev.state == "cancelled":
         raise BusinessError("El evento ya está cancelado")
+    if scope == "following" and ev.series_id:
+        warning = None
+        members = [o for o in series_members(db, ev) if o.state != "cancelled"]
+        for o in members:
+            o.state = "cancelled"
+        _notify_attendees(db, ev, user.id, f"Serie cancelada: {ev.title}", f"Se cancelaron {len(members)} ocurrencias desde {_when(ev)}",
+                          "warning")
+        if utc(ev.end_at) > now():
+            _email_attendees(db, ev, user, "cancellation", f"Cancelada: {ev.title} (desde {_when(ev)})",
+                             f"{user.full_name} canceló {len(members)} ocurrencias de «{ev.title}» a partir de esta fecha.")
+        db.flush()
+        return warning
     ev.state = "cancelled"
     warning = None
     acct = gcal.account(db, ev.organizer_id)
@@ -245,16 +442,29 @@ def cancel_event(db: Session, ev: CalendarEvent, user: User, perms: set[str]) ->
         except BusinessError as e:
             warning = f"Cancelado en SyStra, pero no en Google Calendar: {e.message}"
     _notify_attendees(db, ev, user.id, f"Reunión cancelada: {ev.title}", f"Estaba programada para {_when(ev)}", "warning")
+    if utc(ev.end_at) > now():
+        _email_attendees(db, ev, user, "cancellation", f"Cancelada: {ev.title} — {_when(ev)}", f"{user.full_name} canceló «{ev.title}».")
     db.flush()
     return warning
 
 
-def delete_event(db: Session, ev: CalendarEvent, user: User, perms: set[str]):
+def delete_event(db: Session, ev: CalendarEvent, user: User, perms: set[str], scope: str = "this"):
     check_edit(ev, user, perms)
     if ev.state != "cancelled" and utc(ev.end_at) > now():
-        cancel_event(db, ev, user, perms)
-    db.delete(ev)
+        cancel_event(db, ev, user, perms, scope)
+    targets = series_members(db, ev) if scope == "following" and ev.series_id else [ev]
+    master = db.get(CalendarEvent, ev.series_id) if ev.series_id else None
+    for o in targets:
+        db.delete(o)
     db.flush()
+    if master is not None and master in targets:
+        # se eliminó la ocurrencia maestra: la siguiente que quede toma la regla de la serie
+        rest = list(db.scalars(select(CalendarEvent).where(CalendarEvent.series_id == master.id).order_by(CalendarEvent.start_at)))
+        if rest:
+            rest[0].recurrence = master.recurrence
+            for o in rest:
+                o.series_id = rest[0].id
+        db.flush()
 
 
 def respond(db: Session, ev: CalendarEvent, user: User, response: str):
@@ -291,6 +501,9 @@ def dispatch_reminders(db: Session, cid: int) -> int:
         ids = [a.user_id for a in ev.attendees if a.user_id and a.response != "declined"] + [ev.organizer_id]
         notify(db, cid, [i for i in ids if i], f"Recordatorio: {ev.title}", when + (" · tiene enlace de Google Meet" if ev.meet_link else ""),
                _link(ev), "warning", is_demo=ev.is_demo)
+        if ev.reminder_email is not False:
+            _email_attendees(db, ev, None, "reminder", f"Recordatorio: {ev.title} {when}", f"Recordatorio: «{ev.title}» {when}.",
+                             include_organizer=True)
         n += 1
     if n:
         db.flush()
@@ -302,10 +515,25 @@ def _ics_esc(s: str) -> str:
     return (s or "").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
 
 
-def to_ics(ev: CalendarEvent, company: Company) -> str:
+def rrule(r: dict | None) -> str | None:
+    if not r:
+        return None
+    parts = [f"FREQ={r['freq'].upper()}", f"INTERVAL={int(r.get('interval') or 1)}"]
+    if r["freq"] == "weekly" and r.get("weekdays"):
+        parts.append("BYDAY=" + ",".join(ICS_DAYS[d] for d in r["weekdays"]))
+    if r.get("occurrences"):
+        parts.append(f"COUNT={r['occurrences']}")
+    return "RRULE:" + ";".join(parts)
+
+
+def to_ics(ev: CalendarEvent, company: Company, method: str = "PUBLISH") -> str:
     fmt = lambda d: utc(d).strftime("%Y%m%dT%H%M%SZ")  # noqa: E731
-    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//SyStra Solutions//SyStra ERP//ES", "METHOD:PUBLISH", "BEGIN:VEVENT",
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//SyStra Solutions//SyStra ERP//ES", f"METHOD:{method}", "BEGIN:VEVENT",
              f"UID:systra-{company.id}-{ev.id}@systra", f"DTSTAMP:{fmt(now())}"]
+    if method == "REQUEST":
+        lines.append(f"ORGANIZER;CN=SyStra ERP:mailto:{mailer.sender()}")
+    if ev.recurrence:
+        lines.append(rrule(ev.recurrence))
     if ev.all_day:
         s = utc(ev.start_at).astimezone(NI_TZ).date()
         e = utc(ev.end_at).astimezone(NI_TZ).date() + timedelta(days=1)

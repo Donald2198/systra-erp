@@ -32,6 +32,21 @@ class Settings(BaseSettings):
     # Contraseña de los usuarios de demostración (alias@demo.systra.local)
     demo_password: str = "Demo1234*"
 
+    # Correo saliente (SMTP) para recordatorios e invitaciones. Sin smtp_host los correos quedan en la bandeja de salida
+    # (pendientes) y se envían cuando se configure. Gmail: smtp.gmail.com, puerto 587, usuario y "contraseña de aplicación".
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_starttls: bool = True
+    smtp_ssl: bool = False  # puerto 465
+    # URL pública del sistema, para enlaces dentro de los correos (p. ej. https://systra-erp.onrender.com)
+    public_url: str = ""
+    # Tarea periódica en el servidor: recordatorios de calendario y envío de la bandeja de salida cada minuto
+    scheduler_enabled: bool = True
+    scheduler_seconds: int = 60
+
     @field_validator("database_url")
     @classmethod
     def _driver(cls, v: str) -> str:

@@ -12,9 +12,10 @@ from ..core.db import get_db
 from ..core.deps import Ctx, require_app
 from ..core.errors import BusinessError
 from ..models import Partner, User, UserCompany
-from ..models.calendar import EVENT_KINDS, RESPONSES
+from ..models.calendar import EVENT_KINDS, RECURRENCE_FREQ, RESPONSES
 from ..services import calendar as svc
 from ..services import google_calendar as gcal
+from ..services import mailer
 
 router = APIRouter(prefix="/calendar", tags=["Calendario"])
 # Retorno de Google OAuth: llega desde el navegador sin encabezados de sesión (se valida con el parámetro state firmado)
@@ -43,6 +44,12 @@ class EventIn(BaseModel):
     create_meet: bool = False
     sync_google: bool = False
     attendees: list[AttendeeIn] = []
+    reminder_email: bool = True
+    send_invitations: bool = True
+    # Solo al crear: regla de repetición {"freq": "daily|weekly|monthly", "interval": 1, "until": "AAAA-MM-DD", "count": n, "weekdays": [0..6]}
+    recurrence: dict | None = None
+    # Al editar una ocurrencia de una serie: "this" (solo esta) o "following" (esta y las siguientes)
+    scope: str = "this"
 
 
 def _out(ctx: Ctx, ev, warning=None):
@@ -55,7 +62,8 @@ def _out(ctx: Ctx, ev, warning=None):
 @router.get("/meta")
 def meta(ctx: Ctx = Depends(app_ctx)):
     acct = gcal.account(ctx.db, ctx.user.id)
-    return {"kinds": EVENT_KINDS, "responses": RESPONSES, "timezone": "America/Managua",
+    return {"kinds": EVENT_KINDS, "responses": RESPONSES, "timezone": "America/Managua", "recurrence_freq": RECURRENCE_FREQ,
+            "mail": mailer.status(),
             "google": {"configured": gcal.configured(), "connected": bool(acct), "email": acct.email if acct else None}}
 
 
@@ -138,17 +146,17 @@ def create_meet(event_id: int, ctx: Ctx = Depends(app_ctx)):
 
 
 @router.post("/events/{event_id}/cancel")
-def cancel(event_id: int, ctx: Ctx = Depends(app_ctx)):
+def cancel(event_id: int, scope: str = "this", ctx: Ctx = Depends(app_ctx)):
     ev = svc.get_event(ctx.db, ctx.company_id, ctx.user, event_id)
-    warning = svc.cancel_event(ctx.db, ev, ctx.user, ctx.permissions)
+    warning = svc.cancel_event(ctx.db, ev, ctx.user, ctx.permissions, scope)
     ctx.db.commit()
     return _out(ctx, ev, warning)
 
 
 @router.delete("/events/{event_id}")
-def remove(event_id: int, ctx: Ctx = Depends(app_ctx)):
+def remove(event_id: int, scope: str = "this", ctx: Ctx = Depends(app_ctx)):
     ev = svc.get_event(ctx.db, ctx.company_id, ctx.user, event_id)
-    svc.delete_event(ctx.db, ev, ctx.user, ctx.permissions)
+    svc.delete_event(ctx.db, ev, ctx.user, ctx.permissions, scope)
     ctx.db.commit()
     return {"ok": True}
 
@@ -195,3 +203,43 @@ def google_callback(request: Request, state: str = "", code: str | None = None, 
         db.rollback()
         return back("error", e.message)
     return back("ok")
+
+
+# ------------------------------------------------------------------ correo saliente
+@router.get("/mail/outbox")
+def outbox(state: str | None = None, ctx: Ctx = Depends(app_ctx)):
+    """Bandeja de salida de la empresa (invitaciones, recordatorios y cancelaciones por correo)."""
+    from ..models.mail import MAIL_STATES, EmailOutbox
+
+    q = select(EmailOutbox).where(EmailOutbox.company_id == ctx.company_id)
+    if state:
+        q = q.where(EmailOutbox.state == state)
+    rows = ctx.db.scalars(q.order_by(EmailOutbox.id.desc()).limit(200))
+    return {"status": mailer.status(), "items": [
+        {"id": m.id, "to": m.to_email, "to_name": m.to_name, "subject": m.subject, "category": m.category, "state": m.state,
+         "state_label": MAIL_STATES.get(m.state, m.state), "attempts": m.attempts, "error": m.error, "created_at": m.created_at,
+         "sent_at": m.sent_at} for m in rows]}
+
+
+class TestMailIn(BaseModel):
+    to: str = Field(min_length=3, max_length=200)
+
+
+@router.post("/mail/test")
+def mail_test(data: TestMailIn, ctx: Ctx = Depends(app_ctx)):
+    if not (ctx.user.is_superadmin or "settings.manage" in ctx.permissions):
+        raise BusinessError("Solo un administrador puede enviar correos de prueba", "forbidden", 403)
+    m = mailer.queue(ctx.db, to=data.to, subject="Prueba de correo — SyStra ERP", category="test", company_id=ctx.company_id,
+                     body=f"Este es un correo de prueba enviado por {ctx.user.full_name} desde SyStra ERP.")
+    if not m:
+        raise BusinessError("Indique un correo válido")
+    res = mailer.flush(ctx.db, company_id=ctx.company_id)
+    ctx.db.commit()
+    return {"queued": m.id, "state": m.state, "error": m.error, "configured": mailer.configured(), **res}
+
+
+@router.post("/mail/send-now")
+def mail_send_now(ctx: Ctx = Depends(app_ctx)):
+    res = mailer.flush(ctx.db, company_id=ctx.company_id)
+    ctx.db.commit()
+    return {"configured": mailer.configured(), **res}

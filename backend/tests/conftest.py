@@ -10,6 +10,8 @@ _tmp = tempfile.mkdtemp(prefix="systra_test_")
 os.environ["SYSTRA_DATABASE_URL"] = os.environ.get("SYSTRA_TEST_DATABASE_URL", f"sqlite:///{_tmp}/test.db")
 os.environ["SYSTRA_STORAGE_DIR"] = f"{_tmp}/storage"
 os.environ["SYSTRA_LOAD_DEMO_ON_INIT"] = "true"
+os.environ["SYSTRA_SCHEDULER_ENABLED"] = "false"
+os.environ.pop("SYSTRA_SMTP_HOST", None)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient  # noqa: E402
