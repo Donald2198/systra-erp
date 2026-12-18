@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Bell, CalendarDays, CalendarPlus, Check, ChevronLeft, ChevronRight, Clock, Copy, Download, ExternalLink, HelpCircle, Link2,
+  Bell, CalendarDays, Mail, Repeat, Send, CalendarPlus, Check, ChevronLeft, ChevronRight, Clock, Copy, Download, ExternalLink, HelpCircle, Link2,
   MapPin, Pencil, Plus, Trash2, Unplug, Users, Video, X, XCircle,
 } from "lucide-react";
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
@@ -18,9 +18,12 @@ export type CalEvent = {
   visibility: "public" | "private"; state: "confirmed" | "cancelled"; reminder_minutes: number | null;
   meet_link?: string | null; meet_provider?: "google" | "manual" | null; google_event_id?: string | null; google_html_link?: string | null;
   is_demo: boolean; can_edit: boolean; my_response: string | null; warning?: string;
+  reminder_email?: boolean; series_id?: number | null; recurrence?: Recurrence | null; recurrence_label?: string | null;
   attendees: { id: number; user_id: number | null; partner_id: number | null; name: string; email: string | null; response: string; response_label: string }[];
 };
-type Meta = { kinds: Record<string, string>; google: { configured: boolean; connected: boolean; email: string | null } };
+type Recurrence = { freq: "daily" | "weekly" | "monthly"; interval: number; until?: string | null; count?: number | null; weekdays?: number[]; occurrences?: number };
+type MailStatus = { configured: boolean; host: string | null; from: string | null; public_url: string | null };
+type Meta = { kinds: Record<string, string>; google: { configured: boolean; connected: boolean; email: string | null }; mail?: MailStatus };
 type View = "month" | "week" | "day" | "agenda";
 
 const DAY = 86_400_000;
@@ -175,6 +178,7 @@ export default function CalendarPage() {
       <aside className="w-full shrink-0 space-y-4 xl:w-80">
         <UpcomingCard events={upcoming.data} loading={upcoming.isLoading} onOpen={openEvent} />
         <GoogleCard meta={meta.data} onOpen={() => setGoogleOpen(true)} />
+        <MailCard status={meta.data?.mail} />
         <div className="card p-4 text-xs text-slate-500">
           <p className="mb-2 font-semibold text-slate-700 dark:text-slate-200">Tipos de evento</p>
           <div className="grid grid-cols-2 gap-1.5">
@@ -366,6 +370,49 @@ function BrowserAlertsToggle() {
   );
 }
 
+function MailCard({ status }: { status?: MailStatus }) {
+  const { can, me } = useAuth();
+  const [open, setOpen] = useState(false);
+  const [to, setTo] = useState(me?.email && !me.email.endsWith(".local") ? me.email : "");
+  const box = useQuery({ queryKey: ["calendar-outbox"], queryFn: () => api.get<{ items: any[] }>("/calendar/mail/outbox"), enabled: open });
+  const refresh = () => box.refetch();
+  const send = useAction(() => api.post<any>("/calendar/mail/send-now"), { ok: "Bandeja procesada", onDone: refresh });
+  const test = useAction(() => api.post<any>("/calendar/mail/test", { to }), { onDone: (r: any) => refresh() });
+  const pending = (box.data?.items || []).filter((i) => i.state === "pending").length;
+  return (
+    <div className="card p-4">
+      <p className="mb-1 flex items-center gap-2 text-sm font-semibold"><Mail size={15} /> Correo de invitaciones y recordatorios</p>
+      <p className="text-xs text-slate-500">{status?.configured ? `Activo: se envía desde ${status.from}.` :
+        "Pendiente de configurar: falta un servidor de correo (SMTP). Mientras tanto los correos se guardan en la bandeja de salida."}</p>
+      <button className="btn-ghost btn-sm mt-2" onClick={() => setOpen(true)}>Ver bandeja de salida</button>
+      <Modal open={open} onClose={() => setOpen(false)} title="Bandeja de salida de correo" size="lg">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <Badge color={status?.configured ? "emerald" : "amber"}>{status?.configured ? "SMTP configurado" : "SMTP sin configurar"}</Badge>
+          <span className="text-xs text-slate-500">{pending} pendiente(s) en la vista</span>
+          <span className="flex-1" />
+          <button className="btn-secondary btn-sm" disabled={!status?.configured || send.isPending} onClick={() => send.mutate(undefined)}><Send size={13} /> Enviar ahora</button>
+        </div>
+        {(me?.is_superadmin || can("settings.manage")) && (
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <input className="input h-8 max-w-xs text-sm" placeholder="correo@empresa.com" value={to} onChange={(e) => setTo(e.target.value)} />
+            <button className="btn-secondary btn-sm" disabled={!to || test.isPending} onClick={() => test.mutate(undefined)}>Enviar correo de prueba</button>
+          </div>
+        )}
+        {box.isLoading ? <Spinner /> : !(box.data?.items || []).length ? <Empty text="Sin correos. Aquí aparecen las invitaciones, cancelaciones y recordatorios enviados por correo." /> : (
+          <div className="max-h-[50vh] overflow-auto">
+            <table className="w-full text-sm"><thead><tr className="text-left text-xs text-slate-500"><th className="py-1">Para</th><th>Asunto</th><th>Estado</th></tr></thead>
+              <tbody>{box.data!.items.map((m) => (
+                <tr key={m.id} className="border-t border-slate-100 dark:border-slate-800">
+                  <td className="py-1.5 pr-2">{m.to}</td><td className="pr-2">{m.subject}{m.error && <span className="block text-[11px] text-rose-600">{m.error}</span>}</td>
+                  <td><Badge color={m.state === "sent" ? "emerald" : m.state === "failed" ? "rose" : "amber"}>{m.state_label}</Badge></td>
+                </tr>))}</tbody></table>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
+
 function GoogleCard({ meta, onOpen }: { meta?: Meta; onOpen: () => void }) {
   const g = meta?.google;
   return (
@@ -420,13 +467,14 @@ function EventDetail({ id, meta, onClose, onEdit }: { id: number; meta?: Meta; o
   const qc = useQueryClient();
   const toast = useToast();
   const [confirm, setConfirm] = useState<"cancel" | "delete" | null>(null);
+  const [scope, setScope] = useState<"this" | "following">("this");
   const q = useQuery({ queryKey: ["calendar-event", id], queryFn: () => api.get<CalEvent>(`/calendar/events/${id}`), retry: false });
   const refresh = () => ["calendar-events", "calendar-upcoming", "calendar-event"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
   const warn = (r: any) => r?.warning && toast.info(r.warning);
   const respond = useAction((response: string) => api.post(`/calendar/events/${id}/respond`, { response }), { ok: "Respuesta enviada", onDone: refresh });
   const meet = useAction(() => api.post(`/calendar/events/${id}/meet`), { ok: "Sala de Google Meet creada", onDone: refresh });
-  const cancel = useAction(() => api.post(`/calendar/events/${id}/cancel`), { ok: "Reunión cancelada", onDone: (r) => { warn(r); refresh(); setConfirm(null); } });
-  const del = useAction(() => api.del(`/calendar/events/${id}`), { ok: "Evento eliminado", onDone: () => { refresh(); onClose(); } });
+  const cancel = useAction(() => api.post(`/calendar/events/${id}/cancel?scope=${scope}`), { ok: "Reunión cancelada", onDone: (r) => { warn(r); refresh(); setConfirm(null); } });
+  const del = useAction(() => api.del(`/calendar/events/${id}?scope=${scope}`), { ok: "Evento eliminado", onDone: () => { refresh(); onClose(); } });
   const e = q.data;
   if (q.isError) return <Modal open onClose={onClose} title="Evento" size="sm"><p className="text-sm text-slate-500">{String((q.error as Error).message)}</p></Modal>;
   const s = e ? new Date(e.start_at) : null, en = e ? new Date(e.end_at) : null;
@@ -446,6 +494,7 @@ function EventDetail({ id, meta, onClose, onEdit }: { id: number; meta?: Meta; o
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{cap(fmtDay(s, { weekday: "long", day: "numeric", month: "long", year: "numeric" }))}
               {e.all_day ? " · Todo el día" : ` · ${fmtTime(s)} – ${fmtTime(en)}`}{!sameDay(s, en) && !e.all_day ? ` (${fmtDay(en, { day: "numeric", month: "short" })})` : ""}</p>
             {e.organizer_name && <p className="text-xs text-slate-500">Organiza: {e.organizer_name}</p>}
+            {e.recurrence_label && <p className="mt-1 flex items-center gap-1.5 text-xs text-brand-700 dark:text-brand-300"><Repeat size={12} /> Reunión recurrente: {e.recurrence_label}</p>}
           </div>
 
           {e.state !== "cancelled" && (
@@ -488,7 +537,8 @@ function EventDetail({ id, meta, onClose, onEdit }: { id: number; meta?: Meta; o
               ))}
             </div>
           </div>
-          <p className="flex items-center gap-2 text-xs text-slate-500"><Bell size={13} />{REMINDERS.find((r) => r[1] === e.reminder_minutes)?.[0] || `${e.reminder_minutes} minutos antes`}</p>
+          <p className="flex items-center gap-2 text-xs text-slate-500"><Bell size={13} />{REMINDERS.find((r) => r[1] === e.reminder_minutes)?.[0] || `${e.reminder_minutes} minutos antes`}
+            {e.reminder_minutes !== null && e.reminder_email && <span className="flex items-center gap-1"><Mail size={12} /> también por correo</span>}</p>
 
           {e.my_response && e.state !== "cancelled" && !e.can_edit && (
             <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
@@ -508,11 +558,25 @@ function EventDetail({ id, meta, onClose, onEdit }: { id: number; meta?: Meta; o
           </div>
         </div>
       )}
-      <Confirm open={confirm === "cancel"} danger title="Cancelar reunión" text="Se avisará a los participantes. La reunión queda en el calendario marcada como cancelada."
-               onClose={() => setConfirm(null)} onConfirm={() => cancel.mutate(undefined)} />
+      <Confirm open={confirm === "cancel"} danger title="Cancelar reunión" text="Se avisará a los participantes (notificación y correo). La reunión queda en el calendario marcada como cancelada."
+               onClose={() => setConfirm(null)} onConfirm={() => cancel.mutate(undefined)}>
+        {q.data?.series_id && <ScopePicker scope={scope} setScope={setScope} />}
+      </Confirm>
       <Confirm open={confirm === "delete"} danger title="Eliminar evento" text="El evento se elimina definitivamente (si está por realizarse, primero se cancela y se avisa a los participantes)."
-               onClose={() => setConfirm(null)} onConfirm={() => del.mutate(undefined)} />
+               onClose={() => setConfirm(null)} onConfirm={() => del.mutate(undefined)}>
+        {q.data?.series_id && <ScopePicker scope={scope} setScope={setScope} />}
+      </Confirm>
     </Modal>
+  );
+}
+
+function ScopePicker({ scope, setScope }: { scope: "this" | "following"; setScope: (s: "this" | "following") => void }) {
+  return (
+    <div className="mt-3 space-y-1.5 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700">
+      <p className="text-xs font-semibold text-slate-500">Esta reunión es parte de una serie</p>
+      <label className="flex items-center gap-2"><input type="radio" checked={scope === "this"} onChange={() => setScope("this")} /> Solo esta reunión</label>
+      <label className="flex items-center gap-2"><input type="radio" checked={scope === "following"} onChange={() => setScope("following")} /> Esta y las siguientes de la serie</label>
+    </div>
   );
 }
 
@@ -529,6 +593,9 @@ function EventForm({ initial, meta, meId, onClose, onSaved }: { initial: Partial
     date: ymd(s0), start: hm(s0), endDate: ymd(e0), end: hm(e0), all_day: !!initial.all_day, visibility: initial.visibility || "public",
     reminder: initial.reminder_minutes === undefined ? 15 : initial.reminder_minutes, meet_link: initial.meet_provider === "google" ? "" : initial.meet_link || "",
     create_meet: !editing && !!meta?.google.connected,
+    reminder_email: initial.reminder_email ?? true, send_invitations: true,
+    freq: "" as "" | Recurrence["freq"], interval: 1, weekdays: [((s0.getDay() + 6) % 7)] as number[], endMode: "count" as "count" | "until",
+    count: 10, until: ymd(new Date(s0.getFullYear(), s0.getMonth() + 3, s0.getDate())), scope: "this" as "this" | "following",
   });
   const set = (k: string, v: any) => setF((x) => ({ ...x, [k]: v }));
   const [atts, setAtts] = useState<Att[]>(() => (initial.attendees || []).filter((a) => a.user_id !== meId).map((a) => ({
@@ -552,7 +619,10 @@ function EventForm({ initial, meta, meId, onClose, onSaved }: { initial: Partial
     return { title: f.title.trim(), kind: f.kind, description: f.description, location: f.location, all_day: f.all_day, visibility: f.visibility,
       start_at: start.toISOString(), end_at: end.toISOString(), reminder_minutes: f.reminder, meet_link: f.meet_link.trim() || (initial.meet_provider === "google" ? initial.meet_link : null),
       create_meet: f.create_meet && !(initial.meet_provider === "google" && initial.meet_link), sync_google: !!initial.google_event_id,
-      attendees: atts.map((a) => (a.user_id ? { user_id: a.user_id } : a.partner_id ? { partner_id: a.partner_id } : { email: a.email, name: a.name })) };
+      attendees: atts.map((a) => (a.user_id ? { user_id: a.user_id } : a.partner_id ? { partner_id: a.partner_id } : { email: a.email, name: a.name })),
+      reminder_email: f.reminder_email, send_invitations: f.send_invitations, scope: f.scope,
+      recurrence: !editing && f.freq ? { freq: f.freq, interval: f.interval, weekdays: f.freq === "weekly" ? f.weekdays : [],
+        count: f.endMode === "count" ? f.count : null, until: f.endMode === "until" ? f.until : null } : null };
   };
   const save = useAction(() => editing ? api.put<CalEvent>(`/calendar/events/${initial.id}`, build()) : api.post<CalEvent>("/calendar/events", build()), {
     ok: editing ? "Reunión actualizada" : "Reunión agendada",
@@ -596,6 +666,45 @@ function EventForm({ initial, meta, meId, onClose, onSaved }: { initial: Partial
               <select className="input h-8 py-0 text-xs" value={f.reminder === null ? "" : String(f.reminder)} onChange={(e) => set("reminder", e.target.value === "" ? null : Number(e.target.value))}>
                 {REMINDERS.map(([l, v]) => <option key={l} value={v === null ? "" : v}>{l}</option>)}</select></label>
           </div>
+          {f.reminder !== null && (
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.reminder_email} onChange={(e) => set("reminder_email", e.target.checked)} />
+              <Mail size={14} className="text-slate-400" /> Enviar el recordatorio también por correo a los participantes</label>
+          )}
+          {!editing ? (
+            <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <Repeat size={14} className="text-slate-400" /> Repetir
+                <select className="input h-8 w-auto py-0 text-xs" value={f.freq} onChange={(e) => set("freq", e.target.value)}>
+                  <option value="">No se repite</option><option value="daily">Cada día</option><option value="weekly">Cada semana</option><option value="monthly">Cada mes</option>
+                </select>
+                {f.freq && <>cada <input type="number" min={1} max={12} className="input h-8 w-16 py-0 text-xs" value={f.interval}
+                                          onChange={(e) => set("interval", Math.max(1, Math.min(12, Number(e.target.value) || 1)))} />
+                  {f.freq === "daily" ? "día(s)" : f.freq === "weekly" ? "semana(s)" : "mes(es)"}</>}
+              </div>
+              {f.freq === "weekly" && (
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {WEEKDAYS.map((d, i) => (
+                    <button type="button" key={d} onClick={() => set("weekdays", f.weekdays.includes(i) ? f.weekdays.filter((x) => x !== i) : [...f.weekdays, i].sort())}
+                            className={`rounded-md px-2 py-1 text-xs ${f.weekdays.includes(i) ? "bg-brand-600 text-white" : "bg-slate-100 dark:bg-slate-800"}`}>{d}</button>
+                  ))}
+                </div>
+              )}
+              {f.freq && (
+                <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
+                  <label className="flex items-center gap-1.5"><input type="radio" checked={f.endMode === "count"} onChange={() => set("endMode", "count")} /> Termina después de
+                    <input type="number" min={2} max={104} className="input h-8 w-16 py-0 text-xs" value={f.count} onChange={(e) => set("count", Math.max(2, Math.min(104, Number(e.target.value) || 2)))} /> veces</label>
+                  <label className="flex items-center gap-1.5"><input type="radio" checked={f.endMode === "until"} onChange={() => set("endMode", "until")} /> Hasta el
+                    <input type="date" className="input h-8 w-auto py-0 text-xs" value={f.until} min={f.date} onChange={(e) => set("until", e.target.value)} /></label>
+                </div>
+              )}
+            </div>
+          ) : initial.series_id ? (
+            <div className="rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
+              <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-500"><Repeat size={12} /> {initial.recurrence_label || "Reunión recurrente"}</p>
+              <label className="mr-4 inline-flex items-center gap-2"><input type="radio" checked={f.scope === "this"} onChange={() => set("scope", "this")} /> Cambiar solo esta</label>
+              <label className="inline-flex items-center gap-2"><input type="radio" checked={f.scope === "following"} onChange={() => set("scope", "following")} /> Esta y las siguientes</label>
+            </div>
+          ) : null}
           <Field label="Ubicación"><input className="input" value={f.location} maxLength={300} placeholder="Sala de juntas, dirección…" onChange={(e) => set("location", e.target.value)} /></Field>
           <Field label="Descripción / agenda"><textarea className="input min-h-[90px]" value={f.description} maxLength={5000} onChange={(e) => set("description", e.target.value)} /></Field>
         </div>
@@ -637,6 +746,8 @@ function EventForm({ initial, meta, meId, onClose, onSaved }: { initial: Partial
               ))}
             </div>
             <p className="mt-2 text-[11px] text-slate-500">Los usuarios de SyStra reciben la invitación y el recordatorio en la campana de notificaciones.</p>
+            <label className="mt-2 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={f.send_invitations} onChange={(e) => set("send_invitations", e.target.checked)} />
+              <span>Enviar invitación por correo (con archivo .ics){!meta?.mail?.configured && <span className="block text-[11px] text-amber-600">El correo saliente aún no está configurado: las invitaciones quedan en la bandeja de salida y se envían al configurarlo.</span>}</span></label>
           </div>
         </div>
       </div>
