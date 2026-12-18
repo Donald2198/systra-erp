@@ -2,14 +2,15 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useState 
 import { api, session } from "./api";
 
 export type Company = { id: number; name: string; is_demo: boolean; role: string; permissions: string[]; branch_id?: number | null };
-export type Me = { id: number; email: string; full_name: string; is_superadmin: boolean; companies: Company[] };
+export type Me = { id: number; email: string; full_name: string; is_superadmin: boolean; companies: Company[]; totp_enabled?: boolean };
 
 type Ctx = {
   me: Me | null;
   company: Company | null;
   loading: boolean;
   can: (perm: string) => boolean;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<{ mfa_token?: string } | void>;
+  loginCode: (mfa_token: string, code: string) => Promise<void>;
   logout: () => void;
   switchCompany: (id: number) => void;
   branchId: string;
@@ -43,6 +44,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async (email: string, password: string) => {
     const r = await api.post("/auth/login", { email, password });
+    if (r.mfa_required) return { mfa_token: r.mfa_token as string }; // falta el código de verificación en dos pasos
+    session.token = r.access_token;
+    applyMe(r.user);
+  };
+  const loginCode = async (mfa_token: string, code: string) => {
+    const r = await api.post("/auth/login/2fa", { mfa_token, code });
     session.token = r.access_token;
     applyMe(r.user);
   };
@@ -57,7 +64,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const setBranch = (id: string) => { if (branchLocked) return; id ? localStorage.setItem("systra.branch", id) : localStorage.removeItem("systra.branch"); setBranchId(id); };
   const can = (perm: string) => !!me && (me.is_superadmin || !!company?.permissions.includes(perm));
 
-  return <AuthCtx.Provider value={{ me, company, loading, can, login, logout, switchCompany, refresh, branchId, branchLocked, setBranch }}>{children}</AuthCtx.Provider>;
+  return <AuthCtx.Provider value={{ me, company, loading, can, login, loginCode, logout, switchCompany, refresh, branchId, branchLocked, setBranch }}>{children}</AuthCtx.Provider>;
 }
 
 export const useAuth = () => useContext(AuthCtx);

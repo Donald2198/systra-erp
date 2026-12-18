@@ -78,6 +78,11 @@ class User(Base, TimestampMixin):
     last_login: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     failed_logins: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Verificación en dos pasos (TOTP): secreto cifrado, hashes de códigos de recuperación y último paso usado
+    totp_enabled: Mapped[bool | None] = mapped_column(Boolean, default=False)
+    totp_secret: Mapped[str | None] = mapped_column(Text)
+    totp_recovery: Mapped[list | None] = mapped_column(JSON)
+    totp_last_step: Mapped[int | None] = mapped_column(Integer)
     memberships: Mapped[list["UserCompany"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
 

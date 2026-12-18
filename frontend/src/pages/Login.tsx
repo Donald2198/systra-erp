@@ -1,6 +1,6 @@
 import { FormEvent, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
-import { Loader2, Lock, Mail } from "lucide-react";
+import { Loader2, Lock, Mail, ShieldCheck } from "lucide-react";
 import { useAuth } from "../lib/auth";
 
 const DEMO_USERS = [
@@ -10,7 +10,9 @@ const DEMO_USERS = [
 ];
 
 export default function Login() {
-  const { login, me } = useAuth();
+  const { login, loginCode, me } = useAuth();
+  const [mfa, setMfa] = useState<string | null>(null);
+  const [code, setCode] = useState("");
   const nav = useNavigate();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -20,7 +22,12 @@ export default function Login() {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true); setErr("");
-    try { await login(email, password); nav("/"); } catch (ex: any) { setErr(ex.message); } finally { setBusy(false); }
+    try {
+      if (mfa) { await loginCode(mfa, code); nav("/"); return; }
+      const r = await login(email, password);
+      if (r && r.mfa_token) { setMfa(r.mfa_token); setCode(""); return; }
+      nav("/");
+    } catch (ex: any) { setErr(ex.message); if (mfa && /expir/i.test(ex.message)) setMfa(null); } finally { setBusy(false); }
   };
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
@@ -43,12 +50,23 @@ export default function Login() {
           <div className="mb-8 flex items-center gap-2 lg:hidden"><img src="/logo.svg" className="h-9 w-9" /><span className="text-lg font-semibold">SyStra ERP</span></div>
           <h1 className="text-2xl font-semibold">Iniciar sesión</h1>
           <p className="mb-6 mt-1 text-sm text-slate-500">Ingrese sus credenciales para continuar.</p>
+          {mfa ? <>
+            <div className="mb-4 rounded-xl bg-brand-50 p-3 text-sm text-brand-800 dark:bg-brand-900/30 dark:text-brand-200"><ShieldCheck size={16} className="mb-1" />
+              Verificación en dos pasos: escriba el código de 6 dígitos de su app autenticadora (o uno de sus códigos de recuperación).</div>
+            <label className="label">Código de verificación</label>
+            <input autoFocus className="input mb-4 text-center font-mono text-lg tracking-[0.3em]" inputMode="numeric" autoComplete="one-time-code" maxLength={9}
+                   value={code} onChange={(e) => setCode(e.target.value)} required />
+            {err && <p className="mb-3 rounded-lg bg-rose-50 p-2 text-sm text-rose-700 dark:bg-rose-900/30 dark:text-rose-300">{err}</p>}
+            <button className="btn-primary w-full py-2.5" disabled={busy || code.trim().length < 6}>{busy && <Loader2 size={16} className="animate-spin" />} Verificar</button>
+            <button type="button" className="btn-ghost mt-2 w-full" onClick={() => { setMfa(null); setErr(""); }}>Volver</button>
+          </> : <>
           <label className="label">Correo electrónico</label>
           <div className="relative mb-4"><Mail size={16} className="absolute left-3 top-2.5 text-slate-400" /><input className="input pl-9" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></div>
           <label className="label">Contraseña</label>
           <div className="relative mb-4"><Lock size={16} className="absolute left-3 top-2.5 text-slate-400" /><input className="input pl-9" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></div>
           {err && <p className="mb-3 rounded-lg bg-rose-50 p-2 text-sm text-rose-700 dark:bg-rose-900/30 dark:text-rose-300">{err}</p>}
           <button className="btn-primary w-full py-2.5" disabled={busy}>{busy && <Loader2 size={16} className="animate-spin" />} Entrar</button>
+          </>}
           <div className="mt-8 rounded-xl border border-dashed border-slate-300 p-3 dark:border-slate-700">
             <p className="mb-2 text-xs font-semibold text-slate-500">Usuarios de demostración (clic para usar)</p>
             <div className="grid grid-cols-2 gap-1">

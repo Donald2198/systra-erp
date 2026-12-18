@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from ..core import audit
 from ..core.db import Base, get_db
 from ..core.deps import Ctx, current_user, require, require_app
 from ..core.errors import BusinessError, Forbidden, NotFound
@@ -144,7 +145,11 @@ def update_role(rid: int, data: RoleIn, ctx: Ctx = Depends(require("users.manage
 def users(ctx: Ctx = Depends(require("users.manage"))):
     rows = ctx.db.execute(select(User, UserCompany, Role).join(UserCompany, UserCompany.user_id == User.id)
                           .join(Role, Role.id == UserCompany.role_id).where(UserCompany.company_id == ctx.company_id).order_by(User.id))
-    return [to_dict(u, exclude={"password_hash"}, role_id=r.id, role=r.name, branch_id=m.branch_id) for u, m, r in rows]
+    return [to_dict(u, exclude=USER_SECRET, role_id=r.id, role=r.name, branch_id=m.branch_id, totp_enabled=bool(u.totp_enabled))
+            for u, m, r in rows]
+
+
+USER_SECRET = {"password_hash", "totp_secret", "totp_recovery", "totp_last_step"}
 
 
 class UserIn(BaseModel):
@@ -178,7 +183,7 @@ def create_user(data: UserIn, ctx: Ctx = Depends(require("users.manage"))):
         raise BusinessError("El usuario ya tiene acceso a esta empresa")
     ctx.db.add(UserCompany(user_id=u.id, company_id=ctx.company_id, role_id=role.id, branch_id=data.branch_id))
     ctx.db.commit()
-    return to_dict(u, exclude={"password_hash"})
+    return to_dict(u, exclude=USER_SECRET)
 
 
 @router.put("/users/{uid}")
@@ -198,7 +203,23 @@ def update_user(uid: int, data: UserIn, ctx: Ctx = Depends(require("users.manage
         validate_password_strength(data.password)
         u.password_hash = hash_password(data.password)
     ctx.db.commit()
-    return to_dict(u, exclude={"password_hash"})
+    return to_dict(u, exclude=USER_SECRET)
+
+
+@router.post("/users/{uid}/reset-2fa")
+def reset_2fa(uid: int, ctx: Ctx = Depends(require("users.manage"))):
+    """Quita la verificación en dos pasos de un usuario que perdió su teléfono y sus códigos de recuperación."""
+    from ..services import twofa
+
+    m = ctx.db.scalar(select(UserCompany).where(UserCompany.user_id == uid, UserCompany.company_id == ctx.company_id))
+    if not m:
+        raise NotFound("Usuario")
+    if m.user.is_superadmin and not ctx.user.is_superadmin:
+        raise Forbidden("Solo un superadministrador puede restablecer a otro superadministrador")
+    twofa.disable(m.user)
+    audit.log(ctx.db, "2fa_reset", "User", uid, f"Verificación en dos pasos restablecida por {ctx.user.email}")
+    ctx.db.commit()
+    return {"ok": True}
 
 
 @router.delete("/users/{uid}")

@@ -8,8 +8,9 @@ from sqlalchemy.orm import Session
 
 current_actor: ContextVar[dict | None] = ContextVar("current_actor", default=None)
 
-_SKIP_MODELS = {"AuditLog", "JournalLine", "InvoiceLine", "BudgetLine", "DepreciationLine", "BankStatementLine", "PaymentAllocation", "Payslip", "Attendance"}
-_SKIP_FIELDS = {"updated_at", "created_at", "password_hash", "next_number", "last_login", "failed_logins", "locked_until"}
+_SKIP_MODELS = {"AuditLog", "EmailOutbox", "JournalLine", "InvoiceLine", "BudgetLine", "DepreciationLine", "BankStatementLine", "PaymentAllocation", "Payslip", "Attendance"}
+_SKIP_FIELDS = {"updated_at", "created_at", "password_hash", "next_number", "last_login", "failed_logins", "locked_until",
+                "totp_secret", "totp_recovery", "totp_last_step", "refresh_token_enc", "access_token_enc"}
 
 
 def _jsonable(v):

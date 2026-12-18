@@ -143,6 +143,7 @@ export function Users() {
   const [role, setRole] = useState<any>(null);
   const save = useAction((u: any) => (u.id ? api.put(`/users/${u.id}`, u) : api.post("/users", u)), { ok: "Usuario guardado", invalidate: ["users"], onDone: () => setEdit(null) });
   const remove = useAction((id: number) => api.del(`/users/${id}`), { ok: "Acceso retirado", invalidate: ["users"] });
+  const reset2fa = useAction((id: number) => api.post(`/users/${id}/reset-2fa`), { ok: "Verificación en dos pasos restablecida: el usuario podrá entrar solo con su contraseña y configurarla de nuevo", invalidate: ["users"], onDone: () => setEdit(null) });
   const saveRole = useAction((r: any) => (r.id ? api.put(`/roles/${r.id}`, r) : api.post("/roles", r)), { ok: "Rol guardado", invalidate: ["roles"], onDone: () => setRole(null) });
   const modules = Array.from(new Set((perms.data || []).map((p) => p.module)));
   return (
@@ -155,6 +156,7 @@ export function Users() {
         <DataTable rows={users.data || []} onRowClick={(u) => setEdit({ ...u, password: "" })} columns={[
           { key: "full_name", label: "Nombre" }, { key: "email", label: "Correo" }, { key: "role", label: "Rol", render: (u) => <Badge color="brand">{u.role}</Badge> },
           { key: "last_login", label: "Último acceso", render: (u) => fdatetime(u.last_login) }, { key: "active", label: "Estado", render: (u) => (u.active ? <Badge color="emerald">Activo</Badge> : <Badge color="rose">Inactivo</Badge>) },
+          { key: "totp_enabled", label: "2 pasos", render: (u) => (u.totp_enabled ? <Badge color="emerald">Activa</Badge> : <span className="text-xs text-slate-400">No</span>) },
           { key: "x", label: "", sortable: false, render: (u) => <button className="btn-ghost btn-sm text-rose-600" onClick={(e) => { e.stopPropagation(); remove.mutate(u.id); }}><Trash2 size={13} /></button> }]} />
       ) : (
         <DataTable rows={roles.data || []} onRowClick={(r) => r.code !== "superadmin" && setRole(r)} columns={[
@@ -169,6 +171,9 @@ export function Users() {
           <Field label="Rol"><select className="input" value={edit.role_id || ""} onChange={(e) => setEdit({ ...edit, role_id: Number(e.target.value) })}>{roles.data?.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></Field>
           <Field label="Sucursal asignada"><select className="input" value={edit.branch_id || ""} onChange={(e) => setEdit({ ...edit, branch_id: e.target.value ? Number(e.target.value) : null })}><option value="">Todas</option>{companyQ.data?.branches?.map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> Activo</label>
+          {edit.totp_enabled && <div className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 p-3 text-sm sm:col-span-2 dark:bg-slate-800/50">
+            <span className="flex-1">Tiene activa la verificación en dos pasos. Si perdió su teléfono y sus códigos de recuperación, puede restablecerla.</span>
+            <button className="btn-secondary btn-sm" disabled={reset2fa.isPending} onClick={() => reset2fa.mutate(edit.id)}>Restablecer 2 pasos</button></div>}
         </div>}
       </Modal>
       <Modal open={!!role} onClose={() => setRole(null)} title={role?.id ? `Rol: ${role.name}` : "Nuevo rol"} size="lg" footer={<><button className="btn-secondary" onClick={() => setRole(null)}>Cancelar</button><button className="btn-primary" onClick={() => saveRole.mutate(role)}>Guardar</button></>}>
