@@ -109,6 +109,7 @@ export const APP_UI: Record<string, AppUi> = {
     menus: [
       { label: "Empleados", path: "/empleados", perm: "hr.read" },
       { label: "Departamentos", path: "/departamentos", perm: "hr.read" },
+      { label: "Feriados", path: "/feriados", perm: "hr.read" },
     ],
   },
   nomina: {
@@ -116,6 +117,8 @@ export const APP_UI: Record<string, AppUi> = {
     menus: [
       { label: "Planillas", path: "/nomina", perm: "payroll.read" },
       { label: "Empleados", path: "/empleados", perm: "hr.read" },
+      { label: "Reportes INSS y VET", path: "/nomina-reportes", perm: "payroll.read" },
+      { label: "Feriados", path: "/feriados", perm: "hr.read" },
       { label: "Configuración", path: "/nomina-config", perm: "payroll.read" },
     ],
   },

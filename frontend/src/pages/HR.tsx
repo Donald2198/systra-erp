@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { CalendarCheck2, Check, Download, Fingerprint, Plus, Printer, RefreshCw, Save, Send, Upload, Users, Wallet, X } from "lucide-react";
+import { CalendarCheck2, CalendarDays, Check, Download, FileSpreadsheet, Pencil, Trash2, Fingerprint, Plus, Printer, RefreshCw, Save, Send, Upload, Users, Wallet, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
@@ -172,7 +172,7 @@ export function PayrollRuns() {
     enabled: form?.run_type === "settlement" && !!form?.employee_id && !!form?.termination_reason });
   const create = useAction((f: any) => api.post("/payroll/runs", f), { ok: "Planilla calculada", invalidate: ["payroll-runs"], onDone: (r) => nav(`/nomina/${r.id}`) });
   const rows = q.data || [];
-  const last = rows.find((r) => r.run_type === "monthly" && r.state !== "cancelled");
+  const last = rows.find((r) => (r.run_type === "monthly" || r.run_type === "biweekly") && r.state !== "cancelled");
   return <div>
     <PageHeader title="Nómina" subtitle="Planillas con INSS, INATEC, IR, aguinaldo y liquidaciones, con asiento contable automático" icon={<Wallet size={20} />}
       actions={can("payroll.write") && <button className="btn-primary" onClick={() => setForm({ run_type: "monthly", year: now.getFullYear(), month: now.getMonth() + 1 })}><Plus size={15} /> Nueva planilla</button>} />
@@ -187,12 +187,15 @@ export function PayrollRuns() {
       { key: "employer_cost", label: "Costo empresa", align: "right", render: (r) => num(r.employer_cost) },
       { key: "state", label: "Estado", render: (r) => <StateBadge state={r.state} /> }]} />}
     <Modal open={!!form} onClose={() => setForm(null)} title="Nueva planilla"
-      footer={<><button className="btn-secondary" onClick={() => setForm(null)}>Cancelar</button><button className="btn-primary" disabled={create.isPending} onClick={() => create.mutate(form)}>Calcular</button></>}>
+      footer={<><button className="btn-secondary" onClick={() => setForm(null)}>Cancelar</button><button className="btn-primary" disabled={create.isPending} onClick={() => create.mutate(form.run_type === "biweekly" ? { ...form, period: form.period || 1 } : form)}>Calcular</button></>}>
       {form && <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Tipo" className="sm:col-span-2"><select className="input" value={form.run_type} onChange={(e) => setForm({ ...form, run_type: e.target.value })}>
-          <option value="monthly">Planilla mensual</option><option value="aguinaldo">Décimo tercer mes (aguinaldo)</option><option value="settlement">Liquidación final de un empleado</option></select></Field>
+          <option value="monthly">Planilla mensual</option><option value="biweekly">Planilla quincenal</option><option value="aguinaldo">Décimo tercer mes (aguinaldo)</option><option value="settlement">Liquidación final de un empleado</option></select></Field>
         {form.run_type !== "settlement" && <Field label="Año"><input type="number" className="input" value={form.year} onChange={(e) => setForm({ ...form, year: Number(e.target.value) })} /></Field>}
-        {form.run_type === "monthly" && <Field label="Mes"><select className="input" value={form.month} onChange={(e) => setForm({ ...form, month: Number(e.target.value) })}>
+        {form.run_type === "biweekly" && <Field label="Quincena"><select className="input" value={form.period || 1} onChange={(e) => setForm({ ...form, period: Number(e.target.value) })}>
+          <option value={1}>1.ª quincena (del 1 al 15)</option><option value={2}>2.ª quincena (del 16 al fin de mes)</option></select></Field>}
+        {form.run_type === "biweekly" && <p className="text-xs text-slate-500 sm:col-span-2">Cada quincena paga 15 días (medio salario). El IR se calcula por mes: la 2.ª quincena liquida el IR del mes completo, por eso la 1.ª debe estar contabilizada antes de crear la 2.ª.</p>}
+        {(form.run_type === "monthly" || form.run_type === "biweekly") && <Field label="Mes"><select className="input" value={form.month} onChange={(e) => setForm({ ...form, month: Number(e.target.value) })}>
           {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select></Field>}
         {form.run_type === "aguinaldo" && <p className="text-xs text-slate-500 sm:col-span-2">Período del 1 de diciembre del año anterior al 30 de noviembre; se paga en los primeros 10 días de diciembre (Código del Trabajo, art. 93).</p>}
         {form.run_type === "settlement" && <>
@@ -233,8 +236,9 @@ export function PayrollRunView() {
     { key: "days_worked", label: "Días", align: "right" as const, render: (s: any) => num(s.days_worked) },
     { key: "salary", label: "Salario", align: "right" as const, render: (s: any) => num(s.salary) },
     { key: "overtime_pay", label: "H. extra", align: "right" as const, render: (s: any) => num(s.overtime_pay) },
+    ...(r.slips.some((s: any) => Number(s.holiday_pay)) ? [{ key: "holiday_pay", label: "Feriados", align: "right" as const, render: (s: any) => <span title={`${num(s.holiday_hours)} h en feriado`}>{num(s.holiday_pay)}</span> }] : []),
     { key: "extras", label: "Comis./bonos", align: "right" as const, render: (s: any) => num(Number(s.commissions) + Number(s.bonuses)) },
-    ...(r.run_type !== "monthly" ? [{ key: "benefits", label: "Prestaciones", align: "right" as const, render: (s: any) => num(Number(s.vacation_pay) + Number(s.aguinaldo) + Number(s.severance)) }] : []),
+    ...(r.run_type !== "monthly" && r.run_type !== "biweekly" ? [{ key: "benefits", label: "Prestaciones", align: "right" as const, render: (s: any) => num(Number(s.vacation_pay) + Number(s.aguinaldo) + Number(s.severance)) }] : []),
     { key: "gross", label: "Devengado", align: "right" as const, render: (s: any) => <b>{num(s.gross)}</b> },
     { key: "inss_employee", label: "INSS 7%", align: "right" as const, render: (s: any) => num(s.inss_employee) },
     { key: "ir", label: "IR", align: "right" as const, render: (s: any) => num(s.ir) },
@@ -286,7 +290,7 @@ export function PayslipPrint() {
   useEffect(() => { if (q.data) setTimeout(() => window.print(), 400); }, [q.data]);
   if (!q.data) return <Spinner />;
   const s = q.data;
-  const earn: [string, any][] = [["Salario ordinario", s.salary], ["Horas extra", s.overtime_pay], ["Comisiones", s.commissions], ["Bonificaciones", s.bonuses],
+  const earn: [string, any][] = [["Salario ordinario", s.salary], ["Horas extra", s.overtime_pay], ["Feriados laborados", s.holiday_pay], ["Comisiones", s.commissions], ["Bonificaciones", s.bonuses],
     ["Vacaciones", s.vacation_pay], ["Décimo tercer mes", s.aguinaldo], ["Indemnización", s.severance]];
   const ded: [string, any][] = [["INSS laboral", s.inss_employee], ["IR rentas del trabajo", s.ir], ["Otras deducciones", s.other_deductions]];
   return <div className="mx-auto max-w-2xl bg-white p-8 text-sm text-slate-900">
@@ -430,5 +434,90 @@ export function LeavesPage() {
         {["unpaid", "sick", "maternity"].includes(form.leave_type) && <p className="sm:col-span-2 text-xs text-amber-700">Estos días se descuentan del salario en la planilla (los subsidios los paga el INSS).</p>}
       </div>}
     </Modal>
+  </div>;
+}
+
+
+// =============================================================== FERIADOS
+export function HolidaysPage() {
+  const { can } = useAuth();
+  const [year, setYear] = useState(new Date().getFullYear());
+  const [edit, setEdit] = useState<any>(null);
+  const q = useQuery({ queryKey: ["holidays", year], queryFn: () => api.get<any>("/hr/holidays", { year }) });
+  const save = useAction((h: any) => (h.id ? api.put(`/hr/holidays/${h.id}`, h) : api.post("/hr/holidays", h)), { ok: "Feriado guardado", invalidate: ["holidays"], onDone: () => setEdit(null) });
+  const del = useAction((id: number) => api.del(`/hr/holidays/${id}`), { ok: "Feriado eliminado", invalidate: ["holidays"] });
+  const COLORS: Record<string, "brand" | "amber" | "slate"> = { national: "brand", local: "amber", company: "slate" };
+  return <div>
+    <PageHeader title="Feriados" subtitle="No se descuentan de las vacaciones y las horas trabajadas en ellos se pagan como extraordinarias en la planilla" icon={<CalendarDays size={20} />}
+      actions={<div className="flex items-center gap-2">
+        <select className="input w-auto" value={year} onChange={(e) => setYear(Number(e.target.value))}>{[-1, 0, 1, 2].map((d) => { const y = new Date().getFullYear() + d; return <option key={y} value={y}>{y}</option>; })}</select>
+        {can("hr.write") && <button className="btn-primary" onClick={() => setEdit({ date: `${year}-08-01`, name: "", scope: "local", paid: true })}><Plus size={15} /> Feriado local</button>}
+      </div>} />
+    {q.data?.legal_note && <p className="mb-3 rounded-lg bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-800/50 dark:text-slate-300">{q.data.legal_note}</p>}
+    {q.isLoading ? <Spinner /> : <DataTable rows={q.data?.items || []} searchable={false} columns={[
+      { key: "date", label: "Fecha", render: (h) => <span className="font-medium">{fdate(h.date)}</span> }, { key: "weekday", label: "Día", render: (h) => <span className="capitalize">{h.weekday}</span> },
+      { key: "name", label: "Feriado" }, { key: "scope", label: "Tipo", render: (h) => <Badge color={COLORS[h.scope] || "slate"}>{h.scope_label}</Badge> },
+      { key: "paid", label: "Con goce", render: (h) => (h.paid ? "Sí" : "No") },
+      { key: "actions", label: "", align: "right", render: (h) => can("hr.write") && <span className="flex justify-end gap-1">
+        <button className="btn-ghost btn-sm" onClick={() => setEdit(h)} aria-label="Editar"><Pencil size={13} /></button>
+        <button className="btn-ghost btn-sm text-rose-600" onClick={() => del.mutate(h.id)} aria-label="Eliminar"><Trash2 size={13} /></button></span> }]} />}
+    <Modal open={!!edit} onClose={() => setEdit(null)} title="Feriado" size="sm"
+      footer={<><button className="btn-secondary" onClick={() => setEdit(null)}>Cancelar</button><button className="btn-primary" disabled={!edit?.name || save.isPending} onClick={() => save.mutate(edit)}>Guardar</button></>}>
+      {edit && <div className="grid gap-3">
+        <Field label="Fecha"><input type="date" className="input" value={edit.date} onChange={(e) => setEdit({ ...edit, date: e.target.value })} /></Field>
+        <Field label="Nombre"><input className="input" value={edit.name} placeholder="Ej.: Fiestas patronales de Santo Domingo" onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
+        <Field label="Tipo"><select className="input" value={edit.scope} onChange={(e) => setEdit({ ...edit, scope: e.target.value })}>
+          <option value="national">Nacional</option><option value="local">Local (municipio)</option><option value="company">De la empresa</option></select></Field>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={edit.paid} onChange={(e) => setEdit({ ...edit, paid: e.target.checked })} /> Descanso con goce de salario</label>
+      </div>}
+    </Modal>
+  </div>;
+}
+
+// =============================================================== REPORTES INSS (SIE) Y DGI (VET)
+export function PayrollReportsPage() {
+  const { can } = useAuth();
+  const now = new Date();
+  const [tab, setTab] = useState("inss");
+  const [ym, setYm] = useState({ year: now.getFullYear(), month: now.getMonth() + 1 });
+  const inss = useQuery({ queryKey: ["inss-report", ym], queryFn: () => api.get<any>("/payroll/reports/inss", ym), enabled: tab === "inss" });
+  const vet = useQuery({ queryKey: ["vet-report", ym], queryFn: () => api.get<any>("/payroll/reports/vet", ym), enabled: tab === "vet" });
+  const dl = (kind: string) => api.download(`/payroll/reports/${kind}`, { ...ym, format: "xlsx" }, `${kind}.xlsx`);
+  const d = tab === "inss" ? inss.data : vet.data;
+  return <div>
+    <PageHeader title="Reportes de planilla" subtitle="Reporte mensual al INSS (SIE) y retenciones IR de rentas del trabajo para la VET de la DGI" icon={<FileSpreadsheet size={20} />}
+      actions={<div className="flex flex-wrap items-center gap-2">
+        <select className="input w-auto" value={ym.month} onChange={(e) => setYm({ ...ym, month: Number(e.target.value) })}>{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select>
+        <input type="number" className="input w-24" value={ym.year} onChange={(e) => setYm({ ...ym, year: Number(e.target.value) })} />
+        {can("data.export") && <button className="btn-primary" onClick={() => dl(tab)}><Download size={15} /> Descargar Excel</button>}
+      </div>} />
+    <Tabs tabs={[{ key: "inss", label: "INSS (SIE)" }, { key: "vet", label: "DGI · VET IR salarios" }]} value={tab} onChange={setTab} />
+    {!d ? <Spinner /> : <>
+      {(d.warnings || []).length > 0 && <div className="mb-3 space-y-1 rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-200">{d.warnings.map((w: string) => <p key={w}>⚠ {w}</p>)}</div>}
+      {tab === "inss" ? <>
+        <div className="mb-4 grid gap-3 sm:grid-cols-4">
+          <Kpi label="Salarios reportados" value={money(d.totals.inss_base)} /><Kpi label="INSS laboral" value={money(d.totals.inss_employee)} />
+          <Kpi label="INSS patronal" value={money(d.totals.inss_employer)} tone="amber" /><Kpi label="Total a pagar al INSS" value={money(d.totals.total_inss)} tone="emerald" />
+        </div>
+        <DataTable rows={d.rows} columns={[
+          { key: "inss_number", label: "N.º INSS" }, { key: "name", label: "Trabajador" }, { key: "days", label: "Días", align: "right", render: (r) => num(r.days) },
+          { key: "weeks", label: "Semanas", align: "right", render: (r) => num(r.weeks) }, { key: "inss_base", label: "Salario reportado", align: "right", render: (r) => num(r.inss_base) },
+          { key: "inss_employee", label: "Laboral", align: "right", render: (r) => num(r.inss_employee) }, { key: "inss_employer", label: "Patronal", align: "right", render: (r) => num(r.inss_employer) },
+          { key: "total_inss", label: "Total", align: "right", render: (r) => <b>{num(r.total_inss)}</b> }]} />
+        <h3 className="mb-2 mt-5 font-semibold">Novedades del mes</h3>
+        <DataTable rows={d.news} searchable={false} empty="Sin altas, bajas ni subsidios en el mes" columns={[
+          { key: "type", label: "Novedad" }, { key: "name", label: "Trabajador" }, { key: "inss_number", label: "N.º INSS" },
+          { key: "date", label: "Fecha", render: (r) => fdate(r.date) }, { key: "detail", label: "Detalle" }]} />
+        <p className="mt-3 text-xs text-slate-500">{d.note}</p>
+      </> : <>
+        <div className="mb-4 grid gap-3 sm:grid-cols-3"><Kpi label="IR retenido en planilla" value={money(d.total)} tone="emerald" /><Kpi label="Trabajadores" value={d.rows.length} /></div>
+        <DataTable rows={d.rows} columns={[
+          { key: "ruc", label: "Cédula" }, { key: "partner", label: "Trabajador" }, { key: "gross", label: "Ingreso bruto", align: "right", render: (r) => num(r.gross) },
+          { key: "inss", label: "INSS", align: "right", render: (r) => num(r.inss) }, { key: "base", label: "Base imponible", align: "right", render: (r) => num(r.base) },
+          { key: "withheld", label: "IR retenido", align: "right", render: (r) => <b>{num(r.withheld)}</b> }, { key: "rate", label: "Alícuota %", align: "right" },
+          { key: "renglon", label: "Renglón VET" }]} />
+        <p className="mt-3 text-xs text-slate-500">El Excel trae la hoja «VET IR salarios» sin encabezados ni totales, lista para la carga en la VET. Estas retenciones también se suman en la declaración mensual (DGI · DMI). La carga en la VET la hace el contador con el usuario de la empresa.</p>
+      </>}
+    </>}
   </div>;
 }

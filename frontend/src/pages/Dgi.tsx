@@ -76,7 +76,7 @@ export function DgiSettings() {
   useEffect(() => { if (q.data && !f) setF({ ...q.data, renglones: q.data.renglones || {} }); }, [q.data]);
   const save = useAction((x: any) => api.put("/dgi/settings", { ...x, range_from: x.range_from ? Number(x.range_from) : null, range_to: x.range_to ? Number(x.range_to) : null, auth_date: x.auth_date || null }),
     { ok: "Datos fiscales guardados", invalidate: ["dgi-settings", "company"] });
-  const wh = (taxes.data || []).filter((t: any) => t.tax_kind === "withholding_ir" && t.scope !== "sale");
+  const wh = [...(taxes.data || []).filter((t: any) => t.tax_kind === "withholding_ir" && t.scope !== "sale"), { code: "IR-SALARIOS", name: "IR rentas del trabajo (planilla)" }];
   const ro = !can("taxes.write");
   if (!f) return <Spinner />;
   const set = (k: string, v: any) => setF({ ...f, [k]: v });
