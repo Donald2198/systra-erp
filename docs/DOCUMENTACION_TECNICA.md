@@ -141,9 +141,9 @@ Estas funciones **no están construidas**; el sistema no las simula:
 3. **Factura electrónica DGI** (emisión en línea con sello de la DGI): no existe. Sí existe la factura impresa en formato fiscal (numeración autorizada, serie, rango y n.º de autorización; ver sección 10).
 4. **Envío automático a la VET**: el sistema genera el Excel de la declaración y de retenciones, pero la carga en la VET la hace el contador. Los códigos de renglón y las columnas C–G deben validarse con la plantilla vigente de la DGI.
 5. **Restaurar sobre la misma empresa**: la restauración crea siempre una empresa nueva (no sobrescribe).
-6. **Migraciones completas (Alembic)**: al iniciar se agregan columnas nuevas, pero cambios de tipo o renombres requieren migraciones.
-7. Doble factor de autenticación, notificaciones por correo y flujo de aprobación de varios niveles.
-8. Los 10 módulos marcados "Próximamente" en el portal (Ventas, Compras, Inventarios, Punto de venta, CRM, Código de barras, Lotes, Control de compras, Logística, Producción).
+6. ~~Migraciones completas (Alembic)~~: construido en v0.6 (sección 11).
+7. ~~Doble factor y notificaciones por correo~~: construidos en v0.6 (sección 11). Pendiente: flujo de aprobación de varios niveles.
+8. ~~Los 10 módulos «Próximamente»~~: construidos en v0.5 (Operaciones).
 10. Documentos: sin vista previa integrada (se descarga), sin edición en línea ni firma electrónica certificada (Ley 729).
 9. Conversaciones: mensajes uno a uno; aún sin grupos, adjuntos ni notificaciones en tiempo real (se actualiza cada 10 a 30 segundos).
 
@@ -164,8 +164,8 @@ Estas funciones **no están construidas**; el sistema no las simula:
      Google Calendar habilitada y el URI de redirección `https://<dominio>/api/v1/calendar/google/callback`).
      Los tokens se guardan cifrados con una clave derivada de `SYSTRA_SECRET_KEY`.
 - Datos demo: 10 eventos relativos a la fecha actual; se agregan solos a las empresas demo existentes y se eliminan con la purga.
-- Pendiente: eventos recurrentes, recordatorios por correo propios (hoy los envía Google si la cuenta está conectada),
-  sincronización inversa desde Google Calendar.
+- v0.6: eventos recurrentes, invitaciones y recordatorios por correo propios (sección 11).
+- Pendiente: sincronización inversa desde Google Calendar (los cambios hechos en Google no vuelven a SyStra).
 
 
 ## Recursos humanos y nómina (v0.5)
@@ -196,8 +196,8 @@ Cuatro aplicaciones independientes (se activan/desactivan en Aplicaciones): **Em
 - **Permisos nuevos**: `hr.read`, `hr.write`, `attendance.write`, `leaves.request`, `leaves.approve`, `payroll.read`,
   `payroll.write`, `payroll.post`. Se agregan una sola vez a los roles del sistema existentes al actualizar.
 - **Actualización**: al arrancar, los terceros marcados como empleado se convierten en empleados de la app (una vez por empresa).
-- **Pendiente**: planilla quincenal o catorcenal, reportes oficiales en formato SIE (INSS) y VET (DGI), feriados nacionales
-  en el conteo de días, subsidios con pago parcial del empleador, préstamos con cuotas automáticas.
+- v0.6: planilla quincenal, feriados nacionales, reporte INSS (SIE) y retenciones IR de planilla para la VET (sección 11).
+- **Pendiente**: planilla catorcenal o semanal, subsidios con pago parcial del empleador, préstamos con cuotas automáticas.
 
 ## 10. Finanzas, Caja de resguardo, Documentos y pendientes contables (v0.5)
 
@@ -238,3 +238,59 @@ Vista unificada de los adjuntos contables.
 
 Datos demo (`services/demo_v05.py`): línea de crédito BAC, préstamo en US$, certificado de depósito, partidas planificadas, dos bóvedas
 con movimientos, custodia y arqueo aprobado con faltante, cuatro carpetas y cinco documentos PDF con firmas. Se eliminan con la demo.
+
+
+## 11. Novedades v0.6
+
+**Migraciones de esquema (Alembic)** — `backend/alembic.ini`, `backend/migrations/`, `app/core/migrate.py`.
+- `0001_base`: esquema completo v0.5 (70 tablas). `0002_v06`: tablas y columnas de esta versión.
+- Al arrancar: base vacía → `alembic upgrade head`; base ya versionada → migraciones pendientes; base creada por v0.5 o anterior (sin
+  `alembic_version`) → se completan tablas/columnas como antes y se marca `head`. Probado con una base v0.5 real en PostgreSQL 16.
+- Para un cambio de modelo: `cd backend && alembic revision --autogenerate -m "..."`, revisar el archivo y confirmarlo.
+  La prueba `tests/test_migrations.py` falla si los modelos y las migraciones no coinciden.
+
+**Calendario** — reuniones recurrentes y correo.
+- Repetición diaria, semanal (días elegidos) o mensual, cada N, hasta una fecha o N veces (máximo 104). Cada ocurrencia es un evento
+  (`series_id` = primera ocurrencia, que guarda la regla en `recurrence`). Editar, cancelar o eliminar «solo esta» o «esta y las siguientes».
+- Correo saliente por SMTP con **bandeja de salida** (`email_outbox`): invitación con archivo .ics (con RRULE en series), aviso de
+  reprogramación y cancelación, y recordatorio por correo (opción por evento). Una tarea del servidor revisa cada minuto los
+  recordatorios y envía la bandeja (`app/services/scheduler.py`). Sin SMTP configurado los correos quedan pendientes y se envían
+  al configurarlo. Los usuarios demo (`@*.local`) no reciben correo.
+- Variables: `SYSTRA_SMTP_HOST`, `SYSTRA_SMTP_PORT` (587), `SYSTRA_SMTP_USER`, `SYSTRA_SMTP_PASSWORD`, `SYSTRA_SMTP_FROM`,
+  `SYSTRA_SMTP_STARTTLS` (true), `SYSTRA_SMTP_SSL` (puerto 465), `SYSTRA_PUBLIC_URL` (enlaces en los correos),
+  `SYSTRA_SCHEDULER_ENABLED`. Con Gmail: `smtp.gmail.com`, 587, su correo y una «contraseña de aplicación».
+- En el plan gratuito de Render el servidor se duerme tras 15 minutos sin uso: mientras duerme no salen recordatorios (al despertar se
+  envían los de los últimos 30 minutos).
+
+**Recursos humanos**
+- *Feriados* (`/feriados`, tabla `hr_holidays`): se cargan solos los nacionales de cada año — Código del Trabajo art. 66 reformado por la
+  Ley 1272 (vigente 20/01/2026: 1 ene, 18 ene, 2 feb, 21 feb, Jueves y Viernes Santo, 1 may, 30 may, 19 jul, 14 y 15 sep, 8 nov,
+  8 dic, 25 dic). Cada empresa agrega los locales (p. ej. Santo Domingo en Managua). No se descuentan de vacaciones ni permisos y las
+  horas laboradas en feriado se pagan como extraordinarias (`holiday_factor`, doble por defecto) en la planilla, cuenta de horas extra.
+- *Planilla quincenal* (`run_type = biweekly`, `period` 1 o 2): 15 días comerciales (medio salario), INSS/INATEC sobre lo devengado en la
+  quincena, provisiones proporcionales. IR por promedio acumulado mensual: la 1.ª quincena retiene la mitad del IR proyectado del mes y
+  la 2.ª liquida el IR del mes completo (por eso la 1.ª debe estar contabilizada antes de crear la 2.ª). No se mezcla con la mensual en
+  el mismo mes.
+- *Reporte INSS (SIE)* (`/nomina-reportes`, `GET /api/v1/payroll/reports/inss`): por trabajador, días y semanas cotizadas, salario
+  reportado, aporte laboral y patronal; novedades del mes (altas, bajas, subsidios y permisos sin goce); Excel con hojas Resumen,
+  Planilla INSS y Novedades. **El INSS no publica una plantilla de carga abierta**: valide el orden de columnas con la plantilla del SIE
+  de la empresa antes de cargar.
+- *VET — IR rentas del trabajo* (`GET /api/v1/payroll/reports/vet`): una fila por trabajador con IR retenido en el mes, en el formato
+  del archivo de retenciones (cédula de 14 caracteres, nombre limpio, ingreso bruto, INSS, base, retenido, alícuota marginal, renglón).
+  Las mismas filas entran en la DMI (`/dgi`) con el código `IR-SALARIOS`; su renglón se configura en DGI > Configuración.
+
+**Verificación en dos pasos (2FA, TOTP RFC 6238)** — `app/services/twofa.py`.
+- Cada usuario la activa en *Mi perfil*: código QR para Google/Microsoft Authenticator o Authy, confirmación con un código y 8 códigos de
+  recuperación de un solo uso (se guardan como hash; el secreto, cifrado). Al iniciar sesión, tras la contraseña se pide el código
+  (`POST /auth/login` devuelve `mfa_required` y un token intermedio de 5 minutos; `POST /auth/login/2fa` entrega la sesión).
+- Cada código se acepta una sola vez; los fallos cuentan para el bloqueo por intentos. El administrador puede restablecerla
+  (`POST /users/{id}/reset-2fa`) si el usuario pierde el teléfono. Todo queda en la bitácora.
+
+**Corrección**: «Movimientos de inventario» sin filtros devolvía error 500 (comparación con fecha vacía). Nueva prueba de humo que
+recorre todas las consultas GET de la API con el administrador y el contador.
+
+**Pendientes que requieren a terceros** (no se simulan):
+- Factura electrónica en línea con la DGI y carga automática a la VET: la DGI no ofrece una API pública; el contador carga los Excel.
+- Carga automática al SIE del INSS: igual, se entrega el reporte para cargar/transcribir.
+- Envío real de correos: requiere que la empresa defina su servidor SMTP (variables anteriores).
+- Google Meet automático: requiere el cliente OAuth de Google de la empresa.

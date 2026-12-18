@@ -97,19 +97,19 @@ def health():
     return {"status": "ok", "version": settings.version}
 
 
-def _add_missing_columns():
-    """Migración ligera: agrega columnas nuevas (anulables) a tablas existentes de versiones anteriores."""
+def _add_missing_columns(baseline: dict[str, set[str]]):
+    """Bases anteriores a Alembic: agrega columnas (anulables) del esquema base que falten en tablas existentes."""
     from sqlalchemy import inspect as sa_inspect, text
 
     insp = sa_inspect(engine)
     existing_tables = set(insp.get_table_names())
     with engine.begin() as conn:
         for table in Base.metadata.sorted_tables:
-            if table.name not in existing_tables:
+            if table.name not in existing_tables or table.name not in baseline:
                 continue
             have = {c["name"] for c in insp.get_columns(table.name)}
             for col in table.columns:
-                if col.name not in have and col.nullable:
+                if col.name not in have and col.nullable and col.name in baseline[table.name]:
                     ddl = col.type.compile(dialect=engine.dialect)
                     conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN "{col.name}" {ddl}'))
                     log.info("Columna agregada: %s.%s", table.name, col.name)
@@ -124,9 +124,15 @@ def init_db():
 
     from .core import migrate
 
-    def _legacy_sync():
-        Base.metadata.create_all(engine)
-        _add_missing_columns()
+    def _legacy_sync(baseline):
+        # tablas del esquema base que falten (instalaciones v0.4 o anteriores); lo posterior lo crean las migraciones
+        from sqlalchemy import inspect as sa_inspect
+
+        have = set(sa_inspect(engine).get_table_names())
+        missing = [t for name, t in Base.metadata.tables.items() if name in baseline and name not in have]
+        if missing:
+            Base.metadata.create_all(engine, tables=missing)
+        _add_missing_columns(baseline)
 
     rev = migrate.upgrade(_legacy_sync)
     log.info("Esquema de base de datos en la revisión %s", rev)
