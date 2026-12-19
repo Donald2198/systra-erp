@@ -65,6 +65,9 @@ PERMISSIONS: dict[str, str] = {
     "crm.read": "Ver oportunidades del CRM",
     "crm.write": "Gestionar oportunidades del CRM",
     "pos.use": "Vender en el punto de venta y abrir/cerrar caja",
+    "pos.credit": "Autorizar ventas a crédito en el punto de venta",
+    "pos.discount": "Autorizar descuentos mayores al límite del punto de venta",
+    "returns.write": "Registrar devoluciones de ventas y compras (y autorizarlas en el punto de venta)",
     "purchases.read": "Ver órdenes de compra",
     "purchases.write": "Crear órdenes de compra, recibir y facturar",
     "purchases.approve": "Aprobar o rechazar órdenes de compra",
@@ -80,6 +83,9 @@ HR_PERMISSIONS = ["hr.read", "hr.write", "attendance.write", "leaves.request", "
 # Permisos agregados en v0.5 (Finanzas, Caja de resguardo, Documentos): se incorporan una sola vez a los roles de sistema ya existentes
 NEW_IN_V05 = ["finance.read", "finance.write", "vault.read", "vault.write", "vault.count", "vault.approve",
               "documents.read", "documents.write"]
+
+# Permisos agregados en v0.7 (POS, devoluciones): se incorporan una sola vez a los roles de sistema ya existentes
+NEW_IN_V07 = ["pos.credit", "pos.discount", "returns.write"]
 
 OPS_PERMISSIONS = [p for p in PERMISSIONS if p.split(".")[0] in
                    ("products", "stock", "sales", "crm", "pos", "purchases", "logistics", "production")]
@@ -135,7 +141,8 @@ DEFAULT_ROLES: dict[str, dict] = {
 }
 
 # Permisos de operaciones para roles que no son administradores
-DEFAULT_ROLES["gerente_general"]["permissions"] += ["sales.confirm", "sales.credit_override", "purchases.approve"]
-DEFAULT_ROLES["auxiliar_contable"]["permissions"] += ["sales.write", "purchases.write", "crm.write"]
+DEFAULT_ROLES["gerente_general"]["permissions"] += ["sales.confirm", "sales.credit_override", "purchases.approve", "pos.credit",
+                                                   "pos.discount", "returns.write"]
+DEFAULT_ROLES["auxiliar_contable"]["permissions"] += ["sales.write", "purchases.write", "crm.write", "returns.write"]
 DEFAULT_ROLES["cajero"]["permissions"] += ["pos.use", "products.read", "sales.read"]
 DEFAULT_ROLES["consulta"]["permissions"] += ["products.read", "sales.read", "purchases.read"]

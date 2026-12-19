@@ -7,7 +7,8 @@ import { fdate, money, num } from "../lib/format";
 import { useCompany } from "../lib/hooks";
 import { Spinner } from "../components/ui";
 
-const TITLES: Record<string, string> = { out_invoice: "FACTURA", out_refund: "NOTA DE CRÉDITO", in_invoice: "FACTURA DE PROVEEDOR (REGISTRO)", in_refund: "NOTA DE CRÉDITO DE PROVEEDOR" };
+const TITLES: Record<string, string> = { out_invoice: "FACTURA", out_refund: "NOTA DE CRÉDITO", out_debit: "NOTA DE DÉBITO", in_invoice: "FACTURA DE PROVEEDOR (REGISTRO)",
+  in_refund: "NOTA DE CRÉDITO DE PROVEEDOR (REGISTRO)", in_debit: "NOTA DE DÉBITO DE PROVEEDOR (REGISTRO)" };
 
 /** Vista imprimible de una factura (usar "Imprimir" → "Guardar como PDF" del navegador). */
 export default function InvoicePrint() {
@@ -57,15 +58,21 @@ export default function InvoicePrint() {
         </div>
         <div className="my-4 grid grid-cols-2 gap-4">
           <div><p className="text-xs uppercase text-slate-500">{d.move_type.startsWith("out") ? "Cliente" : "Proveedor"}</p>
-            <p className="font-semibold">{d.partner_name}</p><p>RUC: {d.partner_ruc || "—"}</p></div>
-          <div className="text-right">{d.withholding_codes?.length > 0 && <><p className="text-xs uppercase text-slate-500">Retenciones aplicables</p>{d.withholding_codes.map((w: string) => <p key={w}>{taxName(w)}</p>)}</>}</div>
+            <p className="font-semibold">{d.partner_name}</p><p>RUC: {d.partner_ruc || "—"}</p>{d.partner_address && <p className="text-xs">{d.partner_address}</p>}</div>
+          <div className="text-right">
+            {(d.refund_of || d.reason_label) && <div className="mb-2">
+              {d.refund_of && <p><span className="text-xs uppercase text-slate-500">Factura afectada: </span><b>{d.refund_of.number}</b> del {fdate(d.refund_of.date)}</p>}
+              {d.reason_label && <p><span className="text-xs uppercase text-slate-500">Motivo: </span>{d.reason_label}</p>}
+            </div>}
+            {d.warehouse_name && <p className="text-xs text-slate-500">Bodega: {d.warehouse_name}</p>}
+            {d.withholding_codes?.length > 0 && <><p className="text-xs uppercase text-slate-500">Retenciones aplicables</p>{d.withholding_codes.map((w: string) => <p key={w}>{taxName(w)}</p>)}</>}</div>
         </div>
         <table className="w-full border-collapse">
           <thead><tr className="border-y border-slate-400 bg-slate-100 text-left text-xs uppercase print:bg-transparent">
-            <th className="py-1.5 pl-1">Descripción</th><th className="text-right">Cant.</th><th className="text-right">Precio unit.</th><th className="text-right">Desc. %</th><th className="text-right">Impuesto</th><th className="pr-1 text-right">Subtotal</th></tr></thead>
+            <th className="py-1.5 pl-1">Código</th><th>Descripción</th><th className="text-right">Cant.</th><th>Unidad</th><th className="text-right">Precio unit.</th><th className="text-right">Desc. %</th><th className="text-right">Impuesto</th><th className="pr-1 text-right">Subtotal</th></tr></thead>
           <tbody>{d.lines.map((l: any) => (
             <tr key={l.id} className="border-b border-slate-200 align-top">
-              <td className="py-1.5 pl-1">{l.description}</td><td className="text-right">{num(l.quantity)}</td><td className="text-right">{num(l.unit_price)}</td>
+              <td className="py-1.5 pl-1 font-mono text-[11px]">{l.product_ref || ""}</td><td>{l.description}</td><td className="text-right">{num(l.quantity)}</td><td className="pl-2 text-xs">{l.uom || ""}</td><td className="text-right">{num(l.unit_price)}</td>
               <td className="text-right">{Number(l.discount_pct) ? num(l.discount_pct) : ""}</td><td className="text-right text-xs">{l.tax_codes.join(", ")}</td>
               <td className="pr-1 text-right tabular-nums">{num(l.subtotal)}</td></tr>))}</tbody>
         </table>
@@ -79,7 +86,7 @@ export default function InvoicePrint() {
         </div>
         {d.notes && <p className="mt-6 whitespace-pre-line border-t border-slate-200 pt-2"><span className="font-semibold">Notas: </span>{d.notes}</p>}
         <div className="mt-16 grid grid-cols-2 gap-16 text-center text-xs">
-          <div className="border-t border-slate-500 pt-1">Elaborado por</div><div className="border-t border-slate-500 pt-1">Recibido conforme</div>
+          <div className="border-t border-slate-500 pt-1">Elaborado por{d.created_by_name ? `: ${d.created_by_name}` : ""}</div><div className="border-t border-slate-500 pt-1">Recibido conforme</div>
         </div>
         {sale && g.auth_number ? <div className="mt-8 flex items-end justify-between gap-4 border-t border-slate-300 pt-2 text-[10px] text-slate-600">
           <div>{g.printer && <p>Sistema/imprenta: {g.printer}{g.printer_ruc && ` · RUC ${g.printer_ruc}`}</p>}<p>Original: cliente · Copia: emisor</p></div>

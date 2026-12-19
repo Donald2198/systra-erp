@@ -24,11 +24,11 @@ def pending(db: Session, cid: int, user_id: int, perms: set[str], today: date | 
         add("conversaciones", "info", n, f"{n} mensajes sin leer", "Responda a sus compañeros", "/conversaciones")
     if on("facturacion") and "invoices.read" in perms:
         n = db.scalar(select(func.count()).select_from(Invoice).where(Invoice.company_id == cid, Invoice.state == "posted",
-                      Invoice.move_type == "out_invoice", Invoice.amount_residual > 0, Invoice.due_date < today))
+                      Invoice.move_type.in_(("out_invoice", "out_debit")), Invoice.amount_residual > 0, Invoice.due_date < today))
         add("facturacion", "warning", n, f"{n} facturas de venta vencidas", "Gestione el cobro de los saldos vencidos", "/cxc")
     if on("facturacion") and "payments.write" in perms:
         n = db.scalar(select(func.count()).select_from(Invoice).where(Invoice.company_id == cid, Invoice.state == "posted",
-                      Invoice.move_type == "in_invoice", Invoice.amount_residual > 0, Invoice.due_date <= today + timedelta(days=7)))
+                      Invoice.move_type.in_(("in_invoice", "in_debit")), Invoice.amount_residual > 0, Invoice.due_date <= today + timedelta(days=7)))
         add("tesoreria" if on("tesoreria") else "facturacion", "info", n, f"{n} facturas de proveedores vencen en 7 días o menos",
             "Programe los pagos", "/cxp")
     if "entries.post" in perms or "entries.write" in perms:

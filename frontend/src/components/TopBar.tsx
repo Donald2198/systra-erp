@@ -1,15 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Bell, Building2, Check, ChevronDown, ClipboardList, LayoutGrid, LogOut, Menu, MessageSquare, Moon, Search, Settings, Sun, UserRound, X,
+  ArrowLeft, Bell, Building2, Check, ChevronDown, ClipboardList, LayoutGrid, LogOut, Menu, MessageSquare, Moon, Search, Settings, Sun, UserRound, X,
 } from "lucide-react";
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
-import { useApps, ui, type MenuGroup, type MenuItem } from "../lib/apps";
+import { menusFor, useApps, ui, type MenuGroup, type MenuItem } from "../lib/apps";
+import { requestLeave } from "../lib/unsaved";
 import { useAuth } from "../lib/auth";
 import { fdatetime } from "../lib/format";
 import { useCompany } from "../lib/hooks";
 import AppIcon from "./AppIcon";
+import type React from "react";
 import CommandPalette from "./CommandPalette";
 
 function useOutside(open: boolean, close: () => void) {
@@ -60,15 +62,26 @@ export function useTheme() {
   return { dark, toggle };
 }
 
+/** Enlace interno que respeta la protección de cambios sin guardar. */
+function useGuardedNav() {
+  const nav = useNavigate();
+  return (to: string, after?: () => void) => (e: React.MouseEvent) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    requestLeave(() => { nav(to); after?.(); });
+  };
+}
+
 function AppMenus({ menus, onPick }: { menus: (MenuItem | MenuGroup)[]; onPick?: () => void }) {
   const { can } = useAuth();
+  const go = useGuardedNav();
   const ok = (i: MenuItem) => !i.perm || can(i.perm);
   return (
     <>
       {menus.map((m) => {
         if (!("items" in m)) {
           if (!ok(m)) return null;
-          return <NavLink key={m.path} to={m.path} onClick={onPick}
+          return <NavLink key={m.path} to={m.path} onClick={go(m.path, onPick)}
                           className={({ isActive }) => `whitespace-nowrap rounded-lg px-3 py-1.5 text-sm transition ${isActive ? "bg-brand-600/10 font-semibold text-brand-700 dark:bg-white/10 dark:text-white" : "text-slate-600 hover:bg-slate-900/5 dark:text-slate-300 dark:hover:bg-white/10"}`}>{m.label}</NavLink>;
         }
         const items = m.items.filter(ok);
@@ -81,6 +94,7 @@ function AppMenus({ menus, onPick }: { menus: (MenuItem | MenuGroup)[]; onPick?:
 
 function MenuDropdown({ group, onPick }: { group: MenuGroup; onPick?: () => void }) {
   const loc = useLocation();
+  const go = useGuardedNav();
   const active = group.items.some((i) => loc.pathname === i.path);
   return (
     <Pop width="w-64" align="left" button={(t, open) => (
@@ -89,9 +103,9 @@ function MenuDropdown({ group, onPick }: { group: MenuGroup; onPick?: () => void
       </button>
     )}>
       {(close) => (
-        <div className="p-1.5">
+        <div className="max-h-[70vh] overflow-y-auto p-1.5">
           {group.items.map((i) => (
-            <NavLink key={i.path} to={i.path} onClick={() => { close(); onPick?.(); }}
+            <NavLink key={i.path} to={i.path} onClick={go(i.path, () => { close(); onPick?.(); })}
                      className={({ isActive }) => `block rounded-md px-3 py-2 text-sm ${isActive ? "bg-brand-50 font-medium text-brand-700 dark:bg-brand-900/40 dark:text-brand-200" : "hover:bg-slate-50 dark:hover:bg-slate-800"}`}>{i.label}</NavLink>
           ))}
         </div>
@@ -246,6 +260,7 @@ export default function TopBar({ appCode, title }: { appCode?: string | null; ti
   const [palette, setPalette] = useState(false);
   const [mobile, setMobile] = useState(false);
   const loc = useLocation();
+  const nav = useNavigate();
   useEffect(() => setMobile(false), [loc.pathname]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPalette(true); } };
@@ -253,20 +268,36 @@ export default function TopBar({ appCode, title }: { appCode?: string | null; ti
     return () => window.removeEventListener("keydown", k);
   }, []);
   const app = appCode ? all.find((a) => a.code === appCode) : null;
-  const menus = appCode ? ui(appCode).menus || [] : [];
+  const menus = appCode ? menusFor(appCode, isOn) : [];
   const settingsOn = isOn("ajustes");
   const inApp = !!(appCode || title);
+  const home = appCode ? ui(appCode).home || "/" : "/";
+  // Flecha de retroceso: vuelve a la pantalla anterior dentro del sistema; si no la hay (enlace directo, recarga),
+  // vuelve a la pantalla principal del módulo y, desde ella, al portal.
+  const back = () => requestLeave(() => {
+    const idx = (window.history.state && window.history.state.idx) || 0;
+    if (idx > 0) nav(-1);
+    else nav(loc.pathname === home ? "/" : home);
+  });
+  const toPortal = (e: React.MouseEvent) => { e.preventDefault(); requestLeave(() => nav("/")); };
   // Dentro de una app la barra lleva menús: el buscador y el perfil se compactan para no amontonarse
   const wide = inApp ? "hidden 2xl:inline" : "hidden lg:inline";
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/75 backdrop-blur-xl dark:border-white/10 dark:bg-slate-950/70 print:hidden">
       <div className="flex h-14 items-center gap-1.5 px-2 sm:px-4">
-        {appCode || title ? (
-          <Link to="/" title="Volver al portal de aplicaciones" aria-label="Volver al portal"
-                className="group flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition hover:bg-brand-600 hover:text-white dark:text-slate-300">
-            <LayoutGrid size={19} className="transition group-hover:scale-110" />
-          </Link>
+        {inApp ? (
+          <>
+            <button onClick={back} title="Regresar a la pantalla anterior" aria-label="Regresar"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-900/5 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/10">
+              <ArrowLeft size={19} />
+            </button>
+            <Link to="/" onClick={toPortal} title="Portal de aplicaciones" aria-label="Portal de aplicaciones"
+                  className="group flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition hover:bg-brand-600 hover:text-white dark:text-slate-300">
+              <LayoutGrid size={18} className="transition group-hover:scale-110" />
+            </Link>
+            <span className="mx-1 hidden h-6 w-px bg-slate-200 dark:bg-white/10 sm:block" />
+          </>
         ) : (
           <Link to="/" className="mr-1 flex items-center gap-2 px-1">
             <img src="/logo.svg" className="h-8 w-8" alt="" />
@@ -275,8 +306,8 @@ export default function TopBar({ appCode, title }: { appCode?: string | null; ti
           </Link>
         )}
         {app && (
-          <Link to={ui(app.code).home || "/"} className="flex items-center gap-2 pr-2">
-            <AppIcon code={app.code} size={28} /><span className="hidden whitespace-nowrap text-[15px] font-semibold sm:block">{app.label}</span>
+          <Link to={home} onClick={(e) => { e.preventDefault(); requestLeave(() => nav(home)); }} className="pr-2" title={`Inicio de ${app.label}`}>
+            <span className="whitespace-nowrap text-[15px] font-semibold">{app.label}</span>
           </Link>
         )}
         {!app && title && <span className="pr-2 text-[15px] font-semibold">{title}</span>}
@@ -294,12 +325,12 @@ export default function TopBar({ appCode, title }: { appCode?: string | null; ti
           <Activities />
           {isOn("conversaciones") && <Messages />}
           <Notifications />
-          {settingsOn && <Link to="/empresa" title="Configuración" aria-label="Configuración" className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-900/5 dark:text-slate-300 dark:hover:bg-white/10"><Settings size={18} /></Link>}
+          {settingsOn && <Link to="/empresa" onClick={(e) => { e.preventDefault(); requestLeave(() => nav("/empresa")); }} title="Configuración" aria-label="Configuración" className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-900/5 dark:text-slate-300 dark:hover:bg-white/10"><Settings size={18} /></Link>}
           <UserMenu />
         </div>
       </div>
       {mobile && (
-        <div className="pop-in flex flex-col gap-1 border-t border-slate-200 p-2 dark:border-white/10 lg:hidden">
+        <div className="pop-in flex max-h-[75vh] flex-col gap-1 overflow-y-auto border-t border-slate-200 p-2 dark:border-white/10 lg:hidden">
           <div className="md:hidden"><CompanyBranch /></div>
           <MobileMenus menus={menus} />
         </div>
@@ -311,11 +342,12 @@ export default function TopBar({ appCode, title }: { appCode?: string | null; ti
 
 function MobileMenus({ menus }: { menus: (MenuItem | MenuGroup)[] }) {
   const { can } = useAuth();
+  const go = useGuardedNav();
   return (
     <div className="grid gap-0.5">
       {menus.flatMap((m) => ("items" in m ? [{ head: m.label }, ...m.items] : [m])).map((i: any, k) =>
         i.head ? <p key={k} className="px-3 pt-2 text-[10px] font-semibold uppercase tracking-widest text-slate-400">{i.head}</p>
-          : (!i.perm || can(i.perm)) && <NavLink key={k} to={i.path} className={({ isActive }) => `rounded-md px-3 py-2 text-sm ${isActive ? "bg-brand-50 font-medium text-brand-700 dark:bg-white/10 dark:text-white" : ""}`}>{i.label}</NavLink>)}
+          : (!i.perm || can(i.perm)) && <NavLink key={k} to={i.path} onClick={go(i.path)} className={({ isActive }) => `rounded-md px-3 py-2 text-sm ${isActive ? "bg-brand-50 font-medium text-brand-700 dark:bg-white/10 dark:text-white" : ""}`}>{i.label}</NavLink>)}
     </div>
   );
 }

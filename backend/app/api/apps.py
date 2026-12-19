@@ -55,3 +55,53 @@ def configure(code: str, data: AppConfig, ctx: Ctx = Depends(require("apps.manag
 @router.get("/activities")
 def pending_activities(ctx: Ctx = Depends(company_ctx)):
     return activities.pending(ctx.db, ctx.company_id, ctx.user.id, ctx.permissions)
+
+
+# ------------------------------------------------------------------ orden personal del portal (v0.7)
+LAYOUT_KEY = "portal_layout"
+
+
+def _pref(ctx: Ctx):
+    from sqlalchemy import select
+
+    from ..models import UserPreference
+    return ctx.db.scalar(select(UserPreference).where(UserPreference.user_id == ctx.user.id, UserPreference.company_id == ctx.company_id,
+                                                      UserPreference.key == LAYOUT_KEY))
+
+
+@router.get("/portal/layout")
+def get_layout(ctx: Ctx = Depends(company_ctx)):
+    """Orden de los iconos del portal elegido por el usuario en esta empresa (vacío = orden predeterminado)."""
+    p = _pref(ctx)
+    return {"order": (p.value or {}).get("order", []) if p else []}
+
+
+class LayoutIn(BaseModel):
+    order: list[str]
+
+
+@router.put("/portal/layout")
+def put_layout(data: LayoutIn, ctx: Ctx = Depends(company_ctx)):
+    from ..core.apps import APP_BY_CODE
+    from ..models import UserPreference
+
+    order = []
+    for c in data.order:  # solo códigos de aplicaciones reales y sin repetir; mover un icono no cambia permisos ni rutas
+        if c in APP_BY_CODE and c not in order:
+            order.append(c)
+    p = _pref(ctx)
+    if not p:
+        p = UserPreference(user_id=ctx.user.id, company_id=ctx.company_id, key=LAYOUT_KEY)
+        ctx.db.add(p)
+    p.value = {"order": order}
+    ctx.db.commit()
+    return {"order": order}
+
+
+@router.delete("/portal/layout")
+def reset_layout(ctx: Ctx = Depends(company_ctx)):
+    p = _pref(ctx)
+    if p:
+        ctx.db.delete(p)
+        ctx.db.commit()
+    return {"order": []}

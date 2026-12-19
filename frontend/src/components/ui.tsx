@@ -2,11 +2,12 @@ import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, ChevronsUpDown, Loader2, Search, X, Inbox } from "lucide-react";
 import { STATE_LABELS } from "../lib/format";
 
-export function PageHeader({ title, subtitle, actions, icon }: { title: string; subtitle?: string; actions?: ReactNode; icon?: ReactNode }) {
+/** Encabezado de pantalla. v0.7: sin icono del módulo (la barra superior ya identifica la aplicación); `icon` se
+ *  conserva en la firma por compatibilidad pero no se dibuja, para evitar encabezados duplicados. */
+export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: string; actions?: ReactNode; icon?: ReactNode }) {
   return (
     <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between mb-5">
       <div className="flex items-center gap-3">
-        {icon && <div className="hidden sm:flex h-10 w-10 items-center justify-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-900/40 dark:text-brand-300">{icon}</div>}
         <div>
           <h1 className="text-xl md:text-2xl font-semibold tracking-tight">{title}</h1>
           {subtitle && <p className="text-sm text-slate-500 dark:text-slate-400">{subtitle}</p>}

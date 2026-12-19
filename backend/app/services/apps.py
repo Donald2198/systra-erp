@@ -2,7 +2,7 @@
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..core.apps import APP_BY_CODE, APPS, CATEGORIES
+from ..core.apps import APP_BY_CODE, APPS, CATEGORIES, CHILDREN
 from ..core.errors import BusinessError, NotFound
 from ..models import Company, CompanyApp
 
@@ -43,6 +43,18 @@ def list_apps(db: Session, cid: int, perms: set[str]) -> list[dict]:
                     "label": settings.get("label") or a["name"], "sequence": settings.get("sequence", (i + 1) * 10),
                     "accessible": user_can_access(a, perms),
                     "dependents": [b["code"] for b in APPS if a["code"] in b["depends"]]})
+    # Aplicaciones integradas (v0.7): la principal es accesible si el usuario puede usar alguna de sus integradas, y la
+    # integrada se oculta del portal mientras su principal esté activa y accesible.
+    by = {a["code"]: a for a in out}
+    for a in out:
+        kids = [by[c] for c in CHILDREN.get(a["code"], []) if by[c]["state"] == "active" and by[c]["accessible"]]
+        a["children"] = [k["code"] for k in kids]
+        if a["state"] == "active" and kids and not a["accessible"]:
+            a["accessible"] = True
+            a["via_children"] = True
+    for a in out:
+        p = by.get(a["parent"]) if a["parent"] else None
+        a["hosted_by"] = p["code"] if p and p["state"] == "active" and p["accessible"] else None
     return sorted(out, key=lambda x: (x["sequence"], x["name"]))
 
 

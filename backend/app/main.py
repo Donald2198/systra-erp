@@ -84,6 +84,11 @@ for _router, _code in ((hr_api.employees_router, "empleados"), (hr_api.payroll_r
 # cada router queda bloqueado si su aplicación no está activa en la empresa
 from .api import crm as crm_api, inventory as inventory_api, operations_extra as ops_api, pos as pos_api  # noqa: E402
 from .api import purchase_control as purchase_control_api, purchases as purchases_api, sales as sales_api  # noqa: E402
+from .api import returns as returns_api, treasury as treasury_api  # noqa: E402
+
+# v0.7: devoluciones (dependen de Facturación) y Tesorería (transferencias, tablero, recibos, reportes)
+app.include_router(returns_api.router, prefix=API, dependencies=[Depends(require_app("facturacion"))])
+app.include_router(treasury_api.router, prefix=API, dependencies=[Depends(require_app("tesoreria"))])
 
 for _router, _app in ((inventory_api.router, "inventarios"), (sales_api.router, "ventas"), (crm_api.router, "crm"),
                       (pos_api.router, "pos"), (purchases_api.router, "compras"), (purchase_control_api.router, "control_compras"),
@@ -144,6 +149,12 @@ def init_db():
             ensure_company_apps(db, c)
         from .services.payroll import backfill_employees
         backfill_employees(db)
+        # v0.7: clasificar las cajas existentes (general / chica / punto de venta) una sola vez
+        from .models import BankAccount
+        for b in db.scalars(select(BankAccount).where(BankAccount.kind == "cash", BankAccount.cash_type.is_(None))):
+            n = (b.name or "").lower()
+            b.cash_type = "petty" if "chica" in n else "pos" if ("pos" in n.split() or "punto de venta" in n) else "general"
+        db.flush()
         from .services import demo_v05
         for c in db.scalars(select(Company).where(Company.is_demo.is_(True))):
             try:

@@ -218,7 +218,8 @@ def bill_order(db: Session, company: Company, po: PurchaseOrder, d: date | None 
         if q <= 0:
             continue
         lines.append({"description": l.description, "account_id": inv_svc.expense_account(db, company, p).id, "quantity": q,
-                      "unit_price": l.unit_price, "discount_pct": l.discount_pct, "tax_codes": l.tax_codes, "product_ref": p.code})
+                      "unit_price": l.unit_price, "discount_pct": l.discount_pct, "tax_codes": l.tax_codes, "product_ref": p.code,
+                      "product_id": p.id})
         todo.append((l, q))
     if not lines:
         raise BusinessError("No hay cantidades por facturar: reciba primero la mercadería")
@@ -226,6 +227,7 @@ def bill_order(db: Session, company: Company, po: PurchaseOrder, d: date | None 
                                                "currency_code": po.currency_code, "branch_id": po.branch_id, "lines": lines,
                                                "supplier_reference": supplier_reference or po.supplier_reference,
                                                "withholding_codes": po.withholding_codes or [], "expense_category": "compra",
+                                               "warehouse_id": po.warehouse_id, "source_model": "PurchaseOrder", "source_id": po.id,
                                                "notes": f"Orden de compra {po.number}"}, user_id=user_id, is_demo=po.is_demo)
     if post:
         invoicing.post_invoice(db, company, inv, user_id)

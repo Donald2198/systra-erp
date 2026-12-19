@@ -109,7 +109,7 @@ def save_order(db: Session, company: Company, data: dict, so: SaleOrder | None =
 def _receivable_nio(db: Session, cid: int, partner_id: int) -> Decimal:
     return D(db.scalar(select(func.coalesce(func.sum(Invoice.amount_residual * Invoice.exchange_rate), 0)).where(
         Invoice.company_id == cid, Invoice.partner_id == partner_id, Invoice.state == "posted",
-        Invoice.move_type == "out_invoice")))
+        Invoice.move_type.in_(("out_invoice", "out_debit")))))
 
 
 def credit_check(db: Session, company: Company, so: SaleOrder) -> dict:
@@ -209,13 +209,16 @@ def invoice_order(db: Session, company: Company, so: SaleOrder, d: date | None =
         if q <= 0:
             continue
         lines.append({"description": l.description, "account_id": inv_svc.income_account(db, company, p).id, "quantity": q,
-                      "unit_price": l.unit_price, "discount_pct": l.discount_pct, "tax_codes": l.tax_codes, "product_ref": p.code})
+                      "unit_price": l.unit_price, "discount_pct": l.discount_pct, "tax_codes": l.tax_codes, "product_ref": p.code,
+                      "product_id": p.id})
         todo.append((l, q))
     if not lines:
         raise BusinessError("No hay cantidades por facturar: despache primero la mercadería")
     inv = invoicing.save_invoice(db, company, {"move_type": "out_invoice", "partner_id": so.partner_id, "date": d,
                                                "currency_code": so.currency_code, "branch_id": so.branch_id, "lines": lines,
-                                               "notes": f"Pedido de venta {so.number}"}, user_id=user_id, is_demo=so.is_demo)
+                                               "warehouse_id": so.warehouse_id, "source_model": "SaleOrder", "source_id": so.id,
+                                               "notes": f"Pedido de venta {so.number} (mercadería despachada desde el pedido)"},
+                                 user_id=user_id, is_demo=so.is_demo)
     if post:
         invoicing.post_invoice(db, company, inv, user_id)
     for l, q in todo:
@@ -378,41 +381,126 @@ def open_session(db: Session, company: Company, data: dict, user_id=None, is_dem
     return s
 
 
+def pos_settings(company: Company) -> dict:
+    cfg = dict((company.settings or {}).get("pos") or {})
+    return {"max_discount_pct": D(cfg.get("max_discount_pct", 10)), "allow_credit": bool(cfg.get("allow_credit", True))}
+
+
+def user_can(db: Session, company: Company, user: User | None, perm: str) -> bool:
+    if not user or not user.active:
+        return False
+    if user.is_superadmin:
+        return True
+    from ..models import UserCompany
+
+    m = db.scalar(select(UserCompany).where(UserCompany.user_id == user.id, UserCompany.company_id == company.id))
+    return bool(m and perm in (m.role.permissions or []))
+
+
+def authorize(db: Session, company: Company, user_id, perm: str, what: str, authorization: dict | None) -> int:
+    """Devuelve el usuario que autoriza la operación: el propio cajero si tiene el permiso o un supervisor que confirma con
+    su correo y contraseña. Lanza error si nadie autorizado la respalda."""
+    me = db.get(User, user_id) if user_id else None
+    if user_can(db, company, me, perm):
+        return me.id
+    if authorization and authorization.get("email") and authorization.get("password"):
+        from ..core.security import verify_password
+
+        sup = db.scalar(select(User).where(func.lower(User.email) == authorization["email"].strip().lower()))
+        if not sup or not verify_password(authorization["password"], sup.password_hash):
+            raise BusinessError("Las credenciales del supervisor no son válidas", "pos_authorization")
+        if not user_can(db, company, sup, perm):
+            raise BusinessError(f"{sup.full_name} no tiene permiso para autorizar {what}", "pos_authorization")
+        audit.log(db, "authorize", "PosOrder", None, f"{sup.full_name} autorizó {what}", company_id=company.id)
+        return sup.id
+    raise BusinessError(f"Se requiere autorización de un supervisor para {what}", "pos_authorization")
+
+
 def pos_sale(db: Session, company: Company, s: PosSession, data: dict, user_id=None) -> PosOrder:
-    """Ticket de venta: factura de contado contabilizada + cobro + salida de inventario."""
+    """Ticket de venta: factura (documento fiscal) contabilizada + cobros (efectivo, tarjeta, transferencia o combinados) +
+    salida de inventario. A crédito, la factura queda pendiente en cuentas por cobrar del cliente."""
     if s.state != "open":
         raise BusinessError("La sesión de caja está cerrada")
     if not data.get("lines"):
         raise BusinessError("El ticket no tiene productos")
-    method = data.get("payment_method") or "cash"
-    if method not in ("cash", "card", "transfer"):
-        raise BusinessError("Forma de pago inválida")
-    if method != "cash" and not s.card_account_id:
-        raise BusinessError("La sesión no tiene cuenta bancaria para cobros con tarjeta o transferencia")
+    cfg = pos_settings(company)
+    payments = [dict(p) for p in (data.get("payments") or []) if D(p.get("amount") or 0) > 0]
+    credit = bool(data.get("credit"))
+    if not payments and not credit:  # compatibilidad: una sola forma de pago
+        method = data.get("payment_method") or "cash"
+        if method == "credit":
+            credit = True
+        else:
+            paid = data.get("amount_paid")
+            payments = [{"method": method, "amount": paid if paid not in (None, "") else 0, "auto": paid in (None, "")}]
+    for p in payments:
+        if p.get("method") not in ("cash", "card", "transfer"):
+            raise BusinessError("Forma de pago inválida")
+        if p["method"] != "cash" and not s.card_account_id:
+            raise BusinessError("La sesión no tiene cuenta bancaria para cobros con tarjeta o transferencia")
     partner = db.get(Partner, data["partner_id"]) if data.get("partner_id") else walk_in_customer(db, company, s.is_demo)
     if not partner or partner.company_id != company.id:
         raise NotFound("Cliente")
     if not partner.is_customer:
         raise BusinessError(f"{partner.name} no está marcado como cliente")
     d = s.date if s.is_demo else date.today()
+    authorized_by = None
     lines, items, tlines = [], [], []
+    max_disc = ZERO
     for l in data["lines"]:
         p = inv_svc.get_product(db, company.id, l["product_id"])
+        if not p.active:
+            raise BusinessError(f"El producto {p.code} está inactivo")
         q = D(l.get("quantity") or 1)
+        if q <= 0:
+            raise BusinessError(f"Cantidad inválida para {p.code}")
         price = D(l["unit_price"]) if l.get("unit_price") is not None else D(p.sale_price)
+        disc = D(l.get("discount_pct") or 0)
+        eff = disc
+        if D(p.sale_price) > 0 and price < D(p.sale_price):  # precio rebajado = descuento efectivo
+            eff = 100 - (price * (100 - disc) / D(p.sale_price))
+        max_disc = max(max_disc, eff)
         lines.append({"description": p.name, "account_id": inv_svc.income_account(db, company, p).id, "quantity": q, "unit_price": price,
-                      "discount_pct": D(l.get("discount_pct") or 0), "tax_codes": p.sale_tax_codes or [], "product_ref": p.code})
+                      "discount_pct": disc, "tax_codes": p.sale_tax_codes or [], "product_ref": p.code, "product_id": p.id})
         items.append({"product": p, "quantity": q})
         tlines.append({"product_id": p.id, "code": p.code, "name": p.name, "quantity": str(q), "unit_price": str(price),
-                       "discount_pct": str(D(l.get("discount_pct") or 0))})
+                       "discount_pct": str(disc), "uom": p.uom})
+    if max_disc > cfg["max_discount_pct"]:
+        authorized_by = authorize(db, company, user_id, "pos.discount", f"un descuento de {max_disc:,.1f} % (límite "
+                                  f"{cfg['max_discount_pct']:,.1f} %)", data.get("authorization"))
     number = inv_svc.next_number(db, PosOrder, company.id, f"{s.number.split('/')[0]}T", d)
-    inv = invoicing.save_invoice(db, company, {"move_type": "out_invoice", "partner_id": partner.id, "date": d, "due_date": d,
-                                               "branch_id": s.branch_id, "lines": lines, "notes": f"Ticket {number} (punto de venta)"},
-                                 user_id=user_id, is_demo=s.is_demo)
+    inv = invoicing.save_invoice(db, company, {"move_type": "out_invoice", "partner_id": partner.id, "date": d,
+                                               "due_date": None if credit else d, "branch_id": s.branch_id, "lines": lines,
+                                               "warehouse_id": s.warehouse_id, "source_model": "PosOrder",
+                                               "notes": f"Ticket {number} (punto de venta)"}, user_id=user_id, is_demo=s.is_demo)
     total = D(inv.amount_total)
-    paid = money(data.get("amount_paid") if data.get("amount_paid") not in (None, "") else total)
-    if method == "cash" and paid < total:
-        raise BusinessError(f"El efectivo recibido (C$ {paid:,.2f}) es menor que el total (C$ {total:,.2f})")
+    for p in payments:
+        if p.get("auto"):  # sin monto indicado: se cobra el total con la forma de pago elegida
+            p["amount"] = total
+    noncash = money(sum((D(p["amount"]) for p in payments if p["method"] != "cash"), ZERO))
+    cash_given = money(sum((D(p["amount"]) for p in payments if p["method"] == "cash"), ZERO))
+    if noncash > total:
+        raise BusinessError(f"Los cobros con tarjeta/transferencia (C$ {noncash:,.2f}) exceden el total (C$ {total:,.2f})")
+    cash_needed = money(total - noncash)
+    if cash_given >= cash_needed:
+        cash_applied, change = cash_needed, money(cash_given - cash_needed)
+    else:
+        cash_applied, change = cash_given, ZERO
+    on_credit = money(total - noncash - cash_applied)
+    if on_credit > 0:
+        if not credit:
+            raise BusinessError(f"Lo recibido (C$ {noncash + cash_given:,.2f}) es menor que el total (C$ {total:,.2f}). "
+                                "Complete el pago o registre la venta a crédito.")
+        if not cfg["allow_credit"]:
+            raise BusinessError("Las ventas a crédito en el punto de venta están desactivadas")
+        if partner.code == "CONTADO":
+            raise BusinessError("Para vender a crédito seleccione un cliente registrado")
+        authorized_by = authorize(db, company, user_id, "pos.credit", "una venta a crédito", data.get("authorization")) or authorized_by
+        if D(partner.credit_limit) > 0:
+            owed = _receivable_nio(db, company.id, partner.id)
+            if owed + on_credit > D(partner.credit_limit):
+                raise BusinessError(f"El cliente excedería su límite de crédito (C$ {D(partner.credit_limit):,.2f}): saldo actual "
+                                    f"C$ {owed:,.2f} + esta venta C$ {on_credit:,.2f}")
     wh = inv_svc.get_warehouse(db, company.id, s.warehouse_id)
     invoicing.post_invoice(db, company, inv, user_id)
     pk = inv_svc.deliver(db, company, wh, d, items, partner=partner, reference=number, origin_model="PosOrder", origin_id=None,
@@ -421,30 +509,99 @@ def pos_sale(db: Session, company: Company, s: PosSession, data: dict, user_id=N
         pk.shipping_state = "delivered"
         pk.delivered_at = datetime.now(timezone.utc)
         pk.received_by = "Entrega en mostrador"
-    bank_id = s.cash_account_id if method == "cash" else s.card_account_id
-    pay = invoicing.register_payment(db, company, {"payment_type": "inbound", "partner_id": partner.id, "bank_account_id": bank_id,
-                                                   "date": d, "allocations": [{"invoice_id": inv.id, "amount": total}],
-                                                   "apply_withholdings": False, "method": method, "reference": number,
-                                                   "branch_id": s.branch_id}, user_id, is_demo=s.is_demo)
-    o = PosOrder(company_id=company.id, session_id=s.id, number=number, partner_id=partner.id, date=d, payment_method=method,
-                 amount_untaxed=inv.amount_untaxed, amount_tax=inv.amount_tax, amount_total=total, amount_paid=paid,
-                 change=money(paid - total) if method == "cash" else ZERO, invoice_id=inv.id, payment_id=pay.id,
-                 picking_id=pk.id if pk else None, lines=tlines, created_by=user_id, is_demo=s.is_demo)
+    applied = [("cash", cash_applied)] + [(p["method"], money(p["amount"])) for p in payments if p["method"] != "cash"]
+    pay_rows, first_pay = [], None
+    for method, amt in applied:
+        if amt <= 0:
+            continue
+        bank_id = s.cash_account_id if method == "cash" else s.card_account_id
+        pay = invoicing.register_payment(db, company, {"payment_type": "inbound", "partner_id": partner.id, "bank_account_id": bank_id,
+                                                       "date": d, "allocations": [{"invoice_id": inv.id, "amount": amt}],
+                                                       "apply_withholdings": False, "method": method, "reference": number,
+                                                       "branch_id": s.branch_id}, user_id, is_demo=s.is_demo)
+        first_pay = first_pay or pay
+        pay_rows.append({"method": method, "amount": str(amt), "payment_id": pay.id})
+    if change > 0:
+        pay_rows.append({"method": "change", "amount": str(change)})
+    methods = {r["method"] for r in pay_rows if r["method"] != "change"}
+    pm = "credit" if not methods else (methods.pop() if len(methods) == 1 and on_credit == 0 else "mixed")
+    o = PosOrder(company_id=company.id, session_id=s.id, number=number, partner_id=partner.id, date=d, payment_method=pm,
+                 amount_untaxed=inv.amount_untaxed, amount_tax=inv.amount_tax, amount_total=total,
+                 amount_paid=money(cash_given + noncash), change=change, invoice_id=inv.id,
+                 payment_id=first_pay.id if first_pay else None, picking_id=pk.id if pk else None, lines=tlines, payments=pay_rows,
+                 state="credit" if on_credit > 0 else "paid", authorized_by=authorized_by, created_by=user_id, is_demo=s.is_demo)
     db.add(o)
     db.flush()
+    inv.source_id = o.id
     if pk:
         pk.origin_id = o.id
         from ..models import StockMove
         for m in db.scalars(select(StockMove).where(StockMove.company_id == company.id, StockMove.reference == number,
                                                     StockMove.origin_model == "PosOrder")):
             m.origin_id = o.id
-    if method == "cash":
-        s.cash_sales = money(D(s.cash_sales) + total)
-    else:
-        s.other_sales = money(D(s.other_sales) + total)
+    s.cash_sales = money(D(s.cash_sales) + cash_applied)
+    s.other_sales = money(D(s.other_sales) + noncash)
     s.expected_cash = money(D(s.opening_cash) + D(s.cash_sales))
     db.flush()
     return o
+
+
+def pos_return(db: Session, company: Company, o: PosOrder, data: dict, user_id=None):
+    """Devolución autorizada de un ticket: reingreso a bodega (o a productos dañados), nota de crédito y reembolso desde la
+    caja de la sesión abierta (efectivo) o la cuenta de tarjetas. data: lines[{product_id, quantity, condition}], reason,
+    refund_method (cash/card/transfer/credit = saldo a favor), session_id (sesión abierta desde la que se reembolsa)."""
+    from . import returns as ret_svc
+
+    if o.state == "cancelled":
+        raise BusinessError("El ticket está anulado")
+    inv = db.get(Invoice, o.invoice_id)
+    authorized_by = authorize(db, company, user_id, "returns.write", "una devolución del punto de venta", data.get("authorization"))
+    s = db.get(PosSession, data.get("session_id") or o.session_id)
+    if not s or s.company_id != company.id:
+        raise NotFound("Sesión de caja")
+    method = data.get("refund_method") or "cash"
+    if method not in ("cash", "card", "transfer", "credit"):
+        raise BusinessError("Forma de reembolso inválida")
+    if method != "credit" and s.state != "open":
+        raise BusinessError("Para reembolsar abra una sesión de caja (o deje el monto como saldo a favor del cliente)")
+    if method in ("card", "transfer") and not s.card_account_id:
+        raise BusinessError("La sesión no tiene cuenta para reembolsos con tarjeta o transferencia")
+    by_product = {}
+    for l in inv.lines:
+        if l.product_id:
+            by_product.setdefault(l.product_id, l)
+    lines = []
+    for x in data.get("lines") or []:
+        il = by_product.get(int(x["product_id"]))
+        if not il:
+            raise BusinessError("El producto no está en el ticket")
+        lines.append({"invoice_line_id": il.id, "quantity": x.get("quantity"), "condition": x.get("condition") or "good"})
+    refund = None
+    if method != "credit":
+        refund = {"bank_account_id": s.cash_account_id if method == "cash" else s.card_account_id, "method": method,
+                  "reference": o.number}
+    r = ret_svc.sale_return(db, company, {"invoice_id": inv.id, "date": s.date if s.is_demo else date.today(),
+                                          "reason": data.get("reason") or "return", "notes": data.get("notes"),
+                                          "lines": lines, "refund": refund, "pos_order_id": o.id}, user_id)
+    note = db.get(Invoice, r.credit_note_id)
+    refunded = money(D(note.amount_total) - D(note.amount_residual)) if refund else ZERO
+    from ..models import Payment
+    cash_refund = ZERO
+    if method == "cash" and refund:
+        cash_refund = money(sum((D(p.amount) for p in db.scalars(select(Payment).where(
+            Payment.company_id == company.id, Payment.payment_type == "outbound", Payment.reference == o.number,
+            Payment.notes == f"Reembolso de la devolución {r.number}"))), ZERO))
+        s.cash_sales = money(D(s.cash_sales) - cash_refund)
+        s.expected_cash = money(D(s.opening_cash) + D(s.cash_sales))
+    elif refund:
+        s.other_sales = money(D(s.other_sales) - refunded)
+    done = ret_svc.returned_qty(db, inv.id)
+    full = all(done.get(l.id, ZERO) >= D(l.quantity) for l in inv.lines if l.product_id)
+    o.state = "refunded" if full else "partial_ref"
+    audit.log(db, "refund", "PosOrder", o.id, f"Devolución {r.number} del ticket {o.number}: nota {note.number}, reembolso "
+              f"{refunded:,.2f} ({method}) autorizado por usuario {authorized_by}", company_id=company.id)
+    db.flush()
+    return r
 
 
 def close_session(db: Session, company: Company, s: PosSession, counted, notes=None, user_id=None) -> PosSession:

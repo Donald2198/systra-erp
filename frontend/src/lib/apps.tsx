@@ -7,8 +7,9 @@ import {
 import { api } from "./api";
 import { useAuth } from "./auth";
 
-export type MenuItem = { label: string; path: string; perm?: string };
-export type MenuGroup = { label: string; items: MenuItem[] };
+/** app: la opción solo aparece si esa aplicación (integrada) está activa y accesible. */
+export type MenuItem = { label: string; path: string; perm?: string; app?: string };
+export type MenuGroup = { label: string; items: MenuItem[]; app?: string };
 export type AppUi = {
   icon: LucideIcon;
   from: string; // degradado del icono
@@ -18,13 +19,43 @@ export type AppUi = {
   owns?: string[]; // rutas adicionales que pertenecen a la app (detalle de documentos, etc.)
 };
 
+// Tesorería integrada en Contabilidad (v0.7): mismas pantallas, ahora bajo Contabilidad > Tesorería
+const TREASURY: MenuItem[] = [
+  { label: "Tablero de tesorería", path: "/tesoreria", perm: "bank.read" },
+  { label: "Cajas y bancos", path: "/bancos", perm: "bank.read" },
+  { label: "Conciliación bancaria", path: "/conciliacion", perm: "bank.read" },
+  { label: "Cobros", path: "/cobros", perm: "payments.read" },
+  { label: "Pagos", path: "/pagos", perm: "payments.read" },
+  { label: "Cuentas por cobrar", path: "/cxc", perm: "reports.read" },
+  { label: "Cuentas por pagar", path: "/cxp", perm: "reports.read" },
+  { label: "Transferencias, ingresos y egresos", path: "/tesoreria/movimientos", perm: "bank.read" },
+  { label: "Recibos y comprobantes", path: "/tesoreria/recibos", perm: "payments.read" },
+  { label: "Notas de crédito", path: "/tesoreria/notas-credito", perm: "invoices.read" },
+  { label: "Notas de débito", path: "/tesoreria/notas-debito", perm: "invoices.read" },
+  { label: "Reportes de tesorería", path: "/tesoreria/reportes", perm: "bank.read" },
+  { label: "Caja de resguardo", path: "/boveda", perm: "vault.read", app: "caja_resguardo" },
+];
+const BILLING_CUSTOMERS: MenuItem[] = [
+  { label: "Facturas de venta", path: "/ventas", perm: "invoices.read" },
+  { label: "Notas de crédito y débito a clientes", path: "/ventas/notas", perm: "invoices.read" },
+  { label: "Cobros", path: "/cobros", perm: "payments.read" },
+  { label: "Cuentas por cobrar", path: "/cxc", perm: "reports.read" },
+];
+const BILLING_SUPPLIERS: MenuItem[] = [
+  { label: "Facturas de proveedores", path: "/compras", perm: "invoices.read" },
+  { label: "Notas de crédito y débito de proveedores", path: "/compras/notas", perm: "invoices.read" },
+  { label: "Pagos", path: "/pagos", perm: "payments.read" },
+  { label: "Cuentas por pagar", path: "/cxp", perm: "reports.read" },
+];
+
 /** Apariencia y navegación de cada aplicación. El estado (instalada, activa, permisos) viene del servidor: GET /apps */
 export const APP_UI: Record<string, AppUi> = {
   contabilidad: {
-    icon: BookOpenCheck, from: "#2547ea", to: "#5b7cfa", home: "/asientos", owns: ["/asientos/"],
+    icon: BookOpenCheck, from: "#2547ea", to: "#5b7cfa", home: "/asientos", owns: ["/asientos/", "/tesoreria/"],
     menus: [
-      { label: "Asientos", path: "/asientos", perm: "entries.read" },
+      { label: "Asientos contables", path: "/asientos", perm: "entries.read" },
       { label: "Catálogo de cuentas", path: "/catalogo", perm: "accounts.read" },
+      { label: "Tesorería", app: "tesoreria", items: TREASURY },
       { label: "Reportes", items: [
         { label: "Libro diario", path: "/reportes/diario", perm: "reports.read" },
         { label: "Libro mayor", path: "/reportes/mayor", perm: "reports.read" },
@@ -46,33 +77,24 @@ export const APP_UI: Record<string, AppUi> = {
     ],
   },
   facturacion: {
-    icon: Receipt, from: "#0d9488", to: "#2dd4bf", home: "/ventas", owns: ["/facturas/"],
+    icon: Receipt, from: "#0d9488", to: "#2dd4bf", home: "/ventas", owns: ["/facturas/", "/devoluciones/"],
     menus: [
-      { label: "Clientes", items: [
-        { label: "Facturas de venta", path: "/ventas", perm: "invoices.read" },
-        { label: "Cobros", path: "/cobros", perm: "payments.read" },
-        { label: "Cuentas por cobrar", path: "/cxc", perm: "reports.read" },
-      ] },
-      { label: "Proveedores", items: [
-        { label: "Compras y gastos", path: "/compras", perm: "invoices.read" },
-        { label: "Pagos", path: "/pagos", perm: "payments.read" },
-        { label: "Cuentas por pagar", path: "/cxp", perm: "reports.read" },
+      { label: "Clientes", items: BILLING_CUSTOMERS },
+      { label: "Proveedores", items: BILLING_SUPPLIERS },
+      { label: "Devoluciones", items: [
+        { label: "Devoluciones de ventas", path: "/ventas/devoluciones", perm: "invoices.read" },
+        { label: "Devoluciones de compras", path: "/compras/devoluciones", perm: "invoices.read" },
       ] },
     ],
   },
   tesoreria: {
-    icon: Landmark, from: "#0369a1", to: "#38bdf8", home: "/bancos",
-    menus: [
-      { label: "Cajas y bancos", path: "/bancos", perm: "bank.read" },
-      { label: "Conciliación", path: "/conciliacion", perm: "bank.read" },
-      { label: "Cobros", path: "/cobros", perm: "payments.read" },
-      { label: "Pagos", path: "/pagos", perm: "payments.read" },
-      { label: "Cuentas por pagar", path: "/cxp", perm: "reports.read" },
-    ],
+    icon: Landmark, from: "#0369a1", to: "#38bdf8", home: "/tesoreria", owns: ["/tesoreria/"],
+    menus: TREASURY.map((i) => ({ ...i })),
   },
   contactos: {
-    icon: Contact, from: "#c2410c", to: "#fb923c", home: "/clientes",
+    icon: Contact, from: "#c2410c", to: "#fb923c", home: "/contactos", owns: ["/contactos/"],
     menus: [
+      { label: "Contactos", path: "/contactos", perm: "partners.read" },
       { label: "Clientes", path: "/clientes", perm: "partners.read" },
       { label: "Proveedores", path: "/proveedores", perm: "partners.read" },
     ],
@@ -110,6 +132,14 @@ export const APP_UI: Record<string, AppUi> = {
       { label: "Empleados", path: "/empleados", perm: "hr.read" },
       { label: "Departamentos", path: "/departamentos", perm: "hr.read" },
       { label: "Feriados", path: "/feriados", perm: "hr.read" },
+      { label: "Vacaciones y permisos", app: "vacaciones", items: [
+        { label: "Solicitudes", path: "/vacaciones" },
+        { label: "Pendientes de aprobación", path: "/vacaciones/pendientes", perm: "leaves.approve" },
+        { label: "Aprobadas", path: "/vacaciones/aprobadas" },
+        { label: "Historial", path: "/vacaciones/historial" },
+        { label: "Saldos de vacaciones", path: "/vacaciones/saldos", perm: "hr.read" },
+        { label: "Control de permisos", path: "/vacaciones/permisos", perm: "hr.read" },
+      ] },
     ],
   },
   nomina: {
@@ -123,34 +153,46 @@ export const APP_UI: Record<string, AppUi> = {
     ],
   },
   asistencias: { icon: Fingerprint, from: "#3f6212", to: "#84cc16", home: "/asistencias", menus: [{ label: "Marcaciones", path: "/asistencias", perm: "hr.read" }] },
-  vacaciones: { icon: CalendarCheck2, from: "#0891b2", to: "#67e8f9", home: "/vacaciones", menus: [{ label: "Solicitudes y saldos", path: "/vacaciones" }] },
+  vacaciones: { icon: CalendarCheck2, from: "#0891b2", to: "#67e8f9", home: "/vacaciones", owns: ["/vacaciones/"],
+    menus: [{ label: "Solicitudes", path: "/vacaciones" }, { label: "Pendientes", path: "/vacaciones/pendientes", perm: "leaves.approve" },
+      { label: "Aprobadas", path: "/vacaciones/aprobadas" }, { label: "Historial", path: "/vacaciones/historial" },
+      { label: "Saldos", path: "/vacaciones/saldos", perm: "hr.read" }, { label: "Control de permisos", path: "/vacaciones/permisos", perm: "hr.read" }] },
   finanzas: {
     icon: LineChart, from: "#1d4ed8", to: "#60a5fa", home: "/finanzas/analisis",
     menus: [
-      { label: "Análisis financiero", path: "/finanzas/analisis", perm: "finance.read" },
+      { label: "Indicadores Financieros", path: "/finanzas/analisis", perm: "finance.read" },
       { label: "Flujo de caja proyectado", path: "/finanzas/flujo", perm: "finance.read" },
       { label: "Créditos y préstamos", path: "/finanzas/creditos", perm: "finance.read" },
       { label: "Inversiones", path: "/finanzas/inversiones", perm: "finance.read" },
     ],
   },
-  // Próximos módulos: solo apariencia (no tienen rutas porque no están construidos)
   ventas: {
-    icon: HandCoins, from: "#15803d", to: "#4ade80", home: "/ventas/cotizaciones", owns: ["/ventas/pedido/"],
+    icon: HandCoins, from: "#15803d", to: "#4ade80", home: "/ventas/cotizaciones", owns: ["/ventas/pedido/", "/pos/", "/facturas/", "/devoluciones/"],
     menus: [
       { label: "Cotizaciones", path: "/ventas/cotizaciones", perm: "sales.read" },
       { label: "Pedidos", path: "/ventas/pedidos", perm: "sales.read" },
       { label: "Productos", path: "/inventario/productos", perm: "products.read" },
+      { label: "Punto de venta", app: "pos", items: [
+        { label: "Sesiones de caja", path: "/pos", perm: "pos.use" },
+        { label: "Historial de ventas", path: "/pos/historial", perm: "pos.use" },
+      ] },
+      { label: "Facturación", app: "facturacion", items: [
+        ...BILLING_CUSTOMERS,
+        ...BILLING_SUPPLIERS.map((i) => ({ ...i, label: i.label === "Pagos" ? "Pagos a proveedores" : i.label })),
+      ] },
+      { label: "Devoluciones", path: "/ventas/devoluciones", perm: "invoices.read", app: "facturacion" },
       { label: "Análisis y comisiones", path: "/ventas/analisis", perm: "sales.read" },
-      { label: "Facturas de venta", path: "/ventas", perm: "invoices.read" },
     ],
   },
   compras: {
     icon: ShoppingCart, from: "#b45309", to: "#fbbf24", home: "/compras/ordenes", owns: ["/compras/orden/"],
     menus: [
       { label: "Órdenes de compra", path: "/compras/ordenes", perm: "purchases.read" },
-      { label: "Sugerencia de compra", path: "/compras/reabastecer", perm: "purchases.read" },
+      { label: "Sugerencias de compra", path: "/compras/reabastecer", perm: "purchases.read" },
+      { label: "Control de compras", path: "/compras/aprobaciones", perm: "purchases.read", app: "control_compras" },
       { label: "Productos", path: "/inventario/productos", perm: "products.read" },
-      { label: "Facturas de proveedores", path: "/compras", perm: "invoices.read" },
+      { label: "Facturas de proveedores", path: "/compras", perm: "invoices.read", app: "facturacion" },
+      { label: "Devoluciones de compras", path: "/compras/devoluciones", perm: "invoices.read", app: "facturacion" },
     ],
   },
   inventarios: {
@@ -165,7 +207,7 @@ export const APP_UI: Record<string, AppUi> = {
       { label: "Bodegas", path: "/inventario/bodegas", perm: "products.read" },
     ],
   },
-  pos: { icon: Store, from: "#0f766e", to: "#5eead4", home: "/pos", owns: ["/pos/"], menus: [{ label: "Sesiones de caja", path: "/pos", perm: "pos.use" }] },
+  pos: { icon: Store, from: "#0f766e", to: "#5eead4", home: "/pos", owns: ["/pos/"], menus: [{ label: "Sesiones de caja", path: "/pos", perm: "pos.use" }, { label: "Historial de ventas", path: "/pos/historial", perm: "pos.use" }] },
   crm: { icon: Target, from: "#a21caf", to: "#e879f9", home: "/crm", menus: [{ label: "Embudo", path: "/crm", perm: "crm.read" }, { label: "Cotizaciones", path: "/ventas/cotizaciones", perm: "sales.read" }] },
   codigo_barras: { icon: Barcode, from: "#18181b", to: "#52525b", home: "/codigo-barras", menus: [{ label: "Lector y conteo", path: "/codigo-barras", perm: "products.read" }] },
   lotes: { icon: PackageSearch, from: "#854d0e", to: "#eab308", home: "/lotes", menus: [{ label: "Lotes y vencimientos", path: "/lotes", perm: "products.read" }] },
@@ -188,7 +230,15 @@ export type AppInfo = {
   code: string; name: string; label: string; description: string; category: string; category_name: string;
   status: "available" | "coming"; state: "active" | "inactive" | "not_installed" | "coming"; core: boolean;
   depends: string[]; dependents: string[]; perms: string[]; accessible: boolean; sequence: number; settings: Record<string, any>;
+  parent?: string | null; hosted_by?: string | null; children?: string[]; via_children?: boolean;
 };
+
+/** Menús de una aplicación con las opciones de sus aplicaciones integradas (solo si están activas para el usuario). */
+export function menusFor(code: string, isOn: (c: string) => boolean): (MenuItem | MenuGroup)[] {
+  const ok = (x: { app?: string }) => !x.app || isOn(x.app);
+  return (APP_UI[code]?.menus || []).filter(ok).map((m) => ("items" in m ? { ...m, items: m.items.filter(ok) } : m))
+    .filter((m) => !("items" in m) || m.items.length > 0);
+}
 
 export const flatItems = (menus: (MenuItem | MenuGroup)[] = []): MenuItem[] =>
   menus.flatMap((m) => ("items" in m ? m.items : [m]));
@@ -200,21 +250,26 @@ export function useApps() {
   const all = q.data?.apps || [];
   const enabled = all.filter((a) => a.status === "available" && a.state === "active" && a.accessible);
   const isOn = (code: string) => enabled.some((a) => a.code === code);
-  return { ...q, all, enabled, coming: all.filter((a) => a.status === "coming"), isOn };
+  // En el portal no se muestran las aplicaciones integradas en otra (Tesorería, Facturación, POS, Control de compras, Vacaciones)
+  const portal = enabled.filter((a) => !a.hosted_by);
+  return { ...q, all, enabled, portal, coming: all.filter((a) => a.status === "coming"), isOn };
 }
 
-/** Determina a qué aplicación pertenece una ruta. Si varias la comparten (p. ej. Cobros), prefiere la última abierta. */
-export function appForPath(path: string, enabledCodes: string[]): string | null {
+/** Determina a qué aplicación pertenece una ruta. Si varias la comparten (p. ej. Cobros), prefiere la última abierta y,
+ *  entre las demás, la aplicación principal que se muestra en el portal. */
+export function appForPath(path: string, enabledCodes: string[], hosted: Record<string, string | null | undefined> = {}): string | null {
+  const isOn = (c: string) => enabledCodes.includes(c);
   const owners = enabledCodes.filter((c) => {
     const u = APP_UI[c];
     if (!u) return false;
     if (u.home && path === u.home) return true;
-    if (flatItems(u.menus).some((i) => path === i.path)) return true;
+    if (flatItems(menusFor(c, isOn)).some((i) => path === i.path)) return true;
     return (u.owns || []).some((p) => path.startsWith(p));
   });
   if (!owners.length) return null;
   const last = sessionStorage.getItem("systra.app");
-  return last && owners.includes(last) ? last : owners[0];
+  if (last && owners.includes(last) && !hosted[last]) return last;
+  return owners.find((c) => !hosted[c]) || owners[0];
 }
 
 export const rememberApp = (code: string) => sessionStorage.setItem("systra.app", code);

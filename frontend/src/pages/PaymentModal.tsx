@@ -7,16 +7,16 @@ import { Field, Modal, SearchSelect } from "../components/ui";
 
 /** Registro de cobro/pago con aplicación a varias facturas, retenciones y anticipos. */
 export default function PaymentModal({ open, onClose, type, partnerId, invoice }: { open: boolean; onClose: () => void; type: "inbound" | "outbound"; partnerId?: number; invoice?: any }) {
-  const partners = usePartners(type === "inbound" ? "customer" : "supplier");
+  const partners = usePartners(invoice ? undefined : type === "inbound" ? "customer" : "supplier");
   const banks = useBanks();
   const [h, setH] = useState<any>({ partner_id: partnerId || null, bank_account_id: null, date: today(), method: "transfer", reference: "", apply_withholdings: true, advance_amount: "" });
   const [alloc, setAlloc] = useState<Record<number, string>>({});
   const open_invoices = useQuery({
     queryKey: ["open-invoices", h.partner_id, type],
-    queryFn: () => api.get<any>("/invoices", { kind: type === "inbound" ? "sale" : "purchase", partner_id: h.partner_id, state: "posted", limit: 500 }),
+    queryFn: () => api.get<any>("/invoices", { kind: "all", partner_id: h.partner_id, state: "posted", limit: 500 }),
     enabled: !!h.partner_id,
   });
-  const items = (open_invoices.data?.items || []).filter((i: any) => Number(i.amount_residual) > 0 && (i.move_type === "out_invoice" || i.move_type === "in_invoice"));
+  const items = (open_invoices.data?.items || []).filter((i: any) => Number(i.amount_residual) > 0 && (type === "inbound" ? ["out_invoice", "out_debit", "in_refund"] : ["in_invoice", "in_debit", "out_refund"]).includes(i.move_type));
   useEffect(() => { if (invoice) setAlloc({ [invoice.id]: String(invoice.amount_residual) }); }, [invoice]);
   const bank = banks.data?.find((b: any) => b.id === h.bank_account_id);
   const save = useAction(() => api.post("/payments", {
@@ -39,14 +39,15 @@ export default function PaymentModal({ open, onClose, type, partnerId, invoice }
         <Field label="Referencia / N.º cheque"><input className="input" value={h.reference} onChange={(e) => setH({ ...h, reference: e.target.value })} /></Field>
       </div>
       <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={h.apply_withholdings} onChange={(e) => setH({ ...h, apply_withholdings: e.target.checked })} /> Aplicar las retenciones configuradas en cada factura (IR / alcaldía)</label>
-      <h4 className="mb-2 mt-4 text-sm font-semibold">Facturas pendientes</h4>
+      <h4 className="mb-2 mt-4 text-sm font-semibold">Documentos pendientes</h4>
+      <p className="mb-2 text-xs text-slate-500">{type === "inbound" ? "Facturas y notas de débito a clientes, y notas de crédito de proveedores por reembolsar." : "Facturas y notas de débito de proveedores, y notas de crédito a clientes por reembolsar."}</p>
       <div className="max-h-72 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800">
         <table className="min-w-full text-sm">
-          <thead><tr><th className="th">Número</th><th className="th">Fecha</th><th className="th">Vence</th><th className="th text-right">Saldo</th><th className="th text-right">Aplicar</th></tr></thead>
+          <thead><tr><th className="th">Documento</th><th className="th">Fecha</th><th className="th">Vence</th><th className="th text-right">Saldo</th><th className="th text-right">Aplicar</th></tr></thead>
           <tbody>
             {items.map((i: any) => (
               <tr key={i.id}>
-                <td className="td font-mono text-xs">{i.number}</td><td className="td">{fdate(i.date)}</td><td className={`td ${i.days_overdue ? "text-rose-600" : ""}`}>{fdate(i.due_date)}</td>
+                <td className="td"><span className="font-mono text-xs">{i.number}</span><span className="block text-[11px] text-slate-500">{i.type_label}</span></td><td className="td">{fdate(i.date)}</td><td className={`td ${i.days_overdue ? "text-rose-600" : ""}`}>{fdate(i.due_date)}</td>
                 <td className="td num">{money(i.amount_residual, i.currency_code)}</td>
                 <td className="td w-40"><div className="flex gap-1"><input className="input text-right" value={alloc[i.id] || ""} onChange={(e) => setAlloc({ ...alloc, [i.id]: e.target.value })} />
                   <button className="btn-ghost btn-sm" onClick={() => setAlloc({ ...alloc, [i.id]: String(i.amount_residual) })}>Todo</button></div></td>

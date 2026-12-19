@@ -78,7 +78,7 @@ export function DashboardsList() {
   );
   return (
     <div>
-      <PageHeader icon={<LayoutDashboard size={20} />} title="Tableros" subtitle="Cree sus propios tableros con indicadores y gráficos en vivo"
+      <PageHeader icon={<LayoutDashboard size={20} />} title="Tablero" subtitle="Cree sus propios tableros con indicadores y gráficos en vivo"
         actions={<button className="btn-primary" onClick={() => setNewOpen(true)}><Plus size={15} /> Nuevo tablero</button>} />
       {q.isLoading ? <Spinner /> : (
         <>

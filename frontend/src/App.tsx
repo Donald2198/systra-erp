@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import IncomeTax from "./pages/IncomeTax";
 import InvoicePrint from "./pages/InvoicePrint";
 import Shell from "./components/Shell";
@@ -26,7 +26,10 @@ import { DgiMonthly, DgiSettings } from "./pages/Dgi";
 import { Moves, Pickings, Products, Stock, Warehouses } from "./pages/ops/Inventory";
 import { OrderForm, OrderList, OrderPrint, Reorder, SalesReports } from "./pages/ops/Orders";
 import Crm from "./pages/ops/Crm";
-import { PosScreen, PosSessions } from "./pages/ops/Pos";
+import { PosHistory, PosScreen, PosSessions } from "./pages/ops/Pos";
+import Contacts, { ContactDossier } from "./pages/Contacts";
+import { ReturnsList, ReturnView } from "./pages/Returns";
+import { Receipts, ReceiptPrint, TreasuryDashboard, TreasuryMoves, TreasuryReports } from "./pages/Treasury";
 import { BarcodeLabels, BarcodePage, Logistics, Lots, Production, PurchaseControl } from "./pages/ops/Operations";
 import Profile from "./pages/Profile";
 import { DashboardsList, DashboardView } from "./pages/Dashboards";
@@ -34,6 +37,12 @@ import { Outlet } from "react-router-dom";
 import Payments from "./pages/Payments";
 import { AttendancePage, DepartmentsPage, EmployeesPage, HolidaysPage, LeavesPage, PayrollReportsPage, PayrollRunView, PayrollRuns, PayrollSettings, PayslipPrint } from "./pages/HR";
 import { BalanceSheet, CashFlow, GeneralLedger, IncomeStatement, JournalBook, TaxSummary, TrialBalance } from "./pages/Reports";
+
+/** Vuelve a montar el formulario al pasar de una factura a otra o a una nota nueva (evita mezclar datos). */
+function InvoiceFormKeyed() {
+  const loc = useLocation();
+  return <InvoiceForm key={loc.pathname + loc.search} />;
+}
 
 function Protected() {
   const { me, loading, company } = useAuth();
@@ -54,6 +63,7 @@ export default function App() {
         <Route path="ventas/pedido/:id/imprimir" element={<OrderPrint kind="sale" />} />
         <Route path="compras/orden/:id/imprimir" element={<OrderPrint kind="purchase" />} />
         <Route path="codigo-barras/etiquetas" element={<BarcodeLabels />} />
+        <Route path="tesoreria/recibos/:model/:id" element={<ReceiptPrint />} />
         <Route element={<Shell />}>
         <Route path="tablero" element={<Dashboard />} />
         <Route path="tableros" element={<DashboardsList />} />
@@ -80,6 +90,7 @@ export default function App() {
         <Route path="ventas/analisis" element={<SalesReports />} />
         <Route path="crm" element={<Crm />} />
         <Route path="pos" element={<PosSessions />} />
+        <Route path="pos/historial" element={<PosHistory />} />
         <Route path="pos/:id" element={<PosScreen />} />
         <Route path="compras/ordenes" element={<OrderList kind="purchase" />} />
         <Route path="compras/orden/:id" element={<OrderForm key="purchase" kind="purchase" />} />
@@ -94,11 +105,24 @@ export default function App() {
         <Route path="catalogo" element={<Accounts />} />
         <Route path="asientos" element={<EntriesList />} />
         <Route path="asientos/:id" element={<EntryForm />} />
-        <Route path="clientes" element={<Partners role="customer" />} />
-        <Route path="proveedores" element={<Partners role="supplier" />} />
-        <Route path="ventas" element={<InvoiceList kind="sale" />} />
-        <Route path="compras" element={<InvoiceList kind="purchase" />} />
-        <Route path="facturas/:id" element={<InvoiceForm />} />
+        <Route path="contactos" element={<Contacts />} />
+        <Route path="contactos/:id" element={<ContactDossier />} />
+        <Route path="clientes" element={<Partners key="c" role="customer" />} />
+        <Route path="proveedores" element={<Partners key="s" role="supplier" />} />
+        <Route path="ventas" element={<InvoiceList key="v" kind="sale" types="out_invoice" />} />
+        <Route path="compras" element={<InvoiceList key="c" kind="purchase" types="in_invoice" />} />
+        <Route path="ventas/notas" element={<InvoiceList key="vn" kind="sale" types="out_refund,out_debit" title="Notas de crédito y débito a clientes" subtitle="Ajustes a facturas de venta: descuentos, errores, devoluciones y cargos adicionales" />} />
+        <Route path="compras/notas" element={<InvoiceList key="cn" kind="purchase" types="in_refund,in_debit" title="Notas de crédito y débito de proveedores" subtitle="Notas recibidas de proveedores que ajustan sus facturas" />} />
+        <Route path="ventas/devoluciones" element={<ReturnsList key="dv" kind="sale" />} />
+        <Route path="compras/devoluciones" element={<ReturnsList key="dc" kind="purchase" />} />
+        <Route path="devoluciones/:id" element={<ReturnView />} />
+        <Route path="tesoreria" element={<TreasuryDashboard />} />
+        <Route path="tesoreria/movimientos" element={<TreasuryMoves />} />
+        <Route path="tesoreria/recibos" element={<Receipts />} />
+        <Route path="tesoreria/reportes" element={<TreasuryReports />} />
+        <Route path="tesoreria/notas-credito" element={<InvoiceList key="tnc" kind="all" types="out_refund,in_refund" title="Notas de crédito" subtitle="Emitidas a clientes y recibidas de proveedores: saldos por aplicar o reembolsar" />} />
+        <Route path="tesoreria/notas-debito" element={<InvoiceList key="tnd" kind="all" types="out_debit,in_debit" title="Notas de débito" subtitle="Cargos adicionales a clientes y de proveedores" />} />
+        <Route path="facturas/:id" element={<InvoiceFormKeyed />} />
         <Route path="cobros" element={<Payments type="inbound" />} />
         <Route path="pagos" element={<Payments type="outbound" />} />
         <Route path="cxc" element={<Aging kind="receivable" />} />
@@ -131,7 +155,12 @@ export default function App() {
         <Route path="nomina-reportes" element={<PayrollReportsPage />} />
         <Route path="feriados" element={<HolidaysPage />} />
         <Route path="asistencias" element={<AttendancePage />} />
-        <Route path="vacaciones" element={<LeavesPage />} />
+        <Route path="vacaciones" element={<LeavesPage key="r" view="requests" />} />
+        <Route path="vacaciones/pendientes" element={<LeavesPage key="p" view="pending" />} />
+        <Route path="vacaciones/aprobadas" element={<LeavesPage key="a" view="approved" />} />
+        <Route path="vacaciones/historial" element={<LeavesPage key="h" view="history" />} />
+        <Route path="vacaciones/saldos" element={<LeavesPage key="s" view="balances" />} />
+        <Route path="vacaciones/permisos" element={<LeavesPage key="pm" view="permissions" />} />
         <Route path="*" element={<Navigate to="/" />} />
         </Route>
       </Route>

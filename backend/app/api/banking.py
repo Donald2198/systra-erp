@@ -24,6 +24,7 @@ def _bank(ctx, bid) -> BankAccount:
 class BankIn(BaseModel):
     name: str
     kind: str = "bank"
+    cash_type: str | None = None  # cajas: general / petty (caja chica) / pos
     bank_name: str | None = None
     account_number: str | None = None
     currency_code: str = "NIO"
@@ -33,6 +34,10 @@ class BankIn(BaseModel):
 
 
 def _check_acc(ctx, data: BankIn):
+    if data.kind == "cash" and data.cash_type not in ("general", "petty", "pos"):
+        data.cash_type = "general"
+    if data.kind != "cash":
+        data.cash_type = None
     acc = ctx.db.get(Account, data.account_id)
     if not acc or acc.company_id != ctx.company_id or acc.is_group or acc.account_type != "asset_cash":
         raise BusinessError("La cuenta contable debe ser una cuenta de detalle del grupo Efectivo y Equivalentes")

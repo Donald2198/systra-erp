@@ -78,13 +78,16 @@ def ensure_roles(db: Session):
         elif code == "superadmin":
             role.permissions = r["permissions"]
         else:
-            from ..core.permissions import NEW_IN_V05
+            from ..core.permissions import NEW_IN_V05, NEW_IN_V07
             have = set(role.permissions or [])
             if role.is_system and not have & set(HR_PERMISSIONS):
                 # actualización v0.5: agrega los permisos de RR. HH. que el rol predefinido trae por defecto
                 role.permissions = list(role.permissions or []) + [p for p in r["permissions"] if p in HR_PERMISSIONS]
             if not have & set(NEW_IN_V05):  # rol creado antes de v0.5: recibe una vez los permisos de Finanzas/Bóveda/Documentos
                 role.permissions = list(role.permissions or []) + [p for p in r["permissions"] if p in NEW_IN_V05]
+            have = set(role.permissions or [])
+            if role.is_system and not have & set(NEW_IN_V07):  # v0.7: crédito/descuentos del POS y devoluciones
+                role.permissions = list(role.permissions or []) + [p for p in r["permissions"] if p in NEW_IN_V07]
     db.flush()
 
 

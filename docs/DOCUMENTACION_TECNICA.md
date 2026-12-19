@@ -294,3 +294,30 @@ recorre todas las consultas GET de la API con el administrador y el contador.
 - Carga automática al SIE del INSS: igual, se entrega el reporte para cargar/transcribir.
 - Envío real de correos: requiere que la empresa defina su servidor SMTP (variables anteriores).
 - Google Meet automático: requiere el cliente OAuth de Google de la empresa.
+
+## 12. Novedades v0.7 (reorganización de módulos e integración de inventario en facturación)
+- **Migración** `0003_v07` (se aplica sola al arrancar): `invoices.reason/warehouse_id/picking_id/source_model/source_id`,
+  `invoice_lines.product_id/uom/origin_line_id`, tablas `invoice_reconciliations`, `return_orders`, `treasury_moves`,
+  `user_preferences`; `partners.trade_name/image`, `bank_accounts.cash_type`, `pos_orders.payments/authorized_by`.
+- **Navegación**: flecha de retroceso y acceso al portal en la barra superior; sin iconos de módulo en los encabezados;
+  aviso al salir con cambios sin guardar (`lib/unsaved.tsx`).
+- **Portal**: "Organizar aplicaciones" o mantener presionado un icono (táctil) para arrastrar; el orden se guarda por usuario y
+  empresa (`GET/PUT/DELETE /portal/layout`). Mover iconos no cambia permisos ni rutas.
+- **Aplicaciones integradas** (campo `parent` en `core/apps.py`): Tesorería → Contabilidad, Facturación y Punto de venta → Ventas,
+  Control de compras → Compras, Vacaciones → Empleados. Siguen existiendo (permisos y API), pero no tienen icono propio en el portal.
+- **Facturación**: columna Producto (búsqueda por código, nombre, código de barras, categoría, tipo; existencias por bodega y
+  sucursal), autollenado de descripción, unidad, precio, cuenta e impuesto. Al validar una venta directa se verifica existencia,
+  se registra la salida al costo promedio (kardex + costo de ventas). Las facturas que vienen de pedidos, POS o devoluciones no
+  vuelven a mover inventario (`source_model`). Compras directas de productos entran a bodega contra GRNI.
+- **Notas de crédito y débito** a clientes y de proveedores (NC/ND/NCP/NDP con consecutivo propio por año), motivo obligatorio,
+  factura original, aplicación de notas a facturas (`/invoices/reconcile`) y reembolsos.
+- **Devoluciones** (`/returns`): de venta (reingreso a bodega o a "Productos dañados / averías" al costo original, nota de crédito y
+  reembolso opcional) y de compra (salida a costo promedio y nota de crédito del proveedor). Anulables.
+- **Tesorería** (`/treasury`): tablero, transferencias, depósitos, ingresos y egresos varios, recibos de caja y comprobantes de
+  egreso imprimibles, reporte por caja/banco y por origen. Cajas general, chica y de POS por sucursal.
+- **Punto de venta**: pagos combinados, crédito (permiso `pos.credit` o autorización de supervisor), descuentos sobre el límite
+  (`pos.discount`), historial, impresión de ticket, devoluciones autorizadas (`returns.write`).
+- **Contactos**: vista de tarjetas con foto/logotipo, filtros y expediente (`/partners/{id}/dossier`).
+- **Indicadores Financieros**: período elegible (`/finance/analysis?date_from=&as_of=`).
+- **Pendiente de validar con el contador**: requisitos fiscales de notas de crédito/débito y comprobantes (formato DGI).
+- 101 pruebas (SQLite y PostgreSQL 16), incluida `tests/test_v07.py`.

@@ -183,8 +183,9 @@ def _ratio(a, b):
     return float(a / b) if b else None
 
 
-def analysis(db: Session, cid: int, as_of: date) -> dict:
-    """Razones financieras a la fecha, con el estado de resultados de los últimos 12 meses."""
+def analysis(db: Session, cid: int, as_of: date, date_from: date | None = None) -> dict:
+    """Razones financieras: balance a la fecha de corte y estado de resultados del período elegido (por defecto, los
+    últimos 12 meses). Los días de cobro, pago e inventario se calculan sobre los días del período."""
     accs = reports._accounts(db, cid)
     b = reports.balances(db, cid, date_to=as_of)
 
@@ -200,6 +201,9 @@ def analysis(db: Session, cid: int, as_of: date) -> dict:
     payable = -by_types({"liability_payable"})
     bs = reports.balance_sheet(db, cid, as_of)
     d1 = date(as_of.year - 1, as_of.month, 1) + timedelta(days=calendar.monthrange(as_of.year - 1, as_of.month)[1])
+    if date_from and date_from <= as_of:
+        d1 = date_from
+    period_days = (as_of - d1).days + 1
     pl = reports.income_statement(db, cid, d1, as_of)
     sales, cost = D(pl["net_sales"]), D(pl["sections"][1]["total"])
     ta, tl, te = D(bs["total_assets"]), D(bs["total_liabilities"]), D(bs["total_equity"])
@@ -208,7 +212,7 @@ def analysis(db: Session, cid: int, as_of: date) -> dict:
 
     def days(x, base):
         r = _ratio(x, base)
-        return round(r * 365, 1) if r is not None else None
+        return round(r * period_days, 1) if r is not None else None
 
     groups = [
         {"key": "liquidez", "title": "Liquidez", "items": [
@@ -227,7 +231,7 @@ def analysis(db: Session, cid: int, as_of: date) -> dict:
             {"key": "debt_equity", "label": "Pasivo / patrimonio", "value": _ratio(tl, te), "fmt": "x",
              "help": "Cuánto de deuda hay por cada córdoba de patrimonio.", "good_max": 1.5},
         ]},
-        {"key": "rentabilidad", "title": "Rentabilidad (últimos 12 meses)", "items": [
+        {"key": "rentabilidad", "title": "Rentabilidad del período", "items": [
             {"key": "gross_margin", "label": "Margen bruto", "value": pl["gross_margin"] if sales else None, "fmt": "%",
              "help": "Utilidad bruta ÷ ventas netas."},
             {"key": "operating_margin", "label": "Margen operativo", "value": _ratio(D(pl["operating_income"]) * 100, sales), "fmt": "%",
@@ -240,11 +244,11 @@ def analysis(db: Session, cid: int, as_of: date) -> dict:
         ]},
         {"key": "actividad", "title": "Actividad", "items": [
             {"key": "dso", "label": "Días de cobro", "value": days(receivable, sales), "fmt": "d",
-             "help": "Cuentas por cobrar ÷ ventas × 365."},
+             "help": "Cuentas por cobrar ÷ ventas × días del período."},
             {"key": "dpo", "label": "Días de pago", "value": days(payable, cost) if cost else None, "fmt": "d",
-             "help": "Cuentas por pagar ÷ costo de ventas × 365."},
+             "help": "Cuentas por pagar ÷ costo de ventas × días del período."},
             {"key": "dio", "label": "Días de inventario", "value": days(inventory, cost) if cost else None, "fmt": "d",
-             "help": "Inventario ÷ costo de ventas × 365."},
+             "help": "Inventario ÷ costo de ventas × días del período."},
             {"key": "asset_turnover", "label": "Rotación de activos", "value": _ratio(sales, ta), "fmt": "x", "help": "Ventas ÷ activo total."},
         ]},
     ]

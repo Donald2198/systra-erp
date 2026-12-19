@@ -5,6 +5,9 @@ status:
   coming    -> planificada; aparece en el portal como "Próximamente" y NO puede instalarse.
 core: no se puede desactivar (otras aplicaciones dependen de ella o es parte del sistema).
 perms: el usuario ve la app si su rol tiene AL MENOS uno de estos permisos (lista vacía = todos los usuarios).
+parent: aplicación principal que la integra (v0.7). Si la app principal está activa y el usuario tiene acceso, la app
+        integrada no aparece como icono propio en el portal: sus pantallas se abren desde el menú de la principal.
+        Conserva su estado, permisos, datos y rutas; si la principal se desactiva, vuelve a mostrarse sola.
 """
 
 CATEGORIES = {
@@ -23,13 +26,15 @@ APPS: list[dict] = [
          description="Catálogo de cuentas, asientos, libros, estados financieros, impuestos, monedas y cierres."),
     dict(code="finanzas", name="Finanzas", category="finanzas", status="available", core=False, depends=["contabilidad", "tesoreria"],
          perms=["finance.read"],
-         description="Análisis financiero, proyecciones de flujo de caja, líneas de crédito e inversiones."),
+         description="Indicadores financieros, proyecciones de flujo de caja, líneas de crédito e inversiones."),
     dict(code="tesoreria", name="Tesorería", category="finanzas", status="available", core=False, depends=["contabilidad", "facturacion"],
+         parent="contabilidad",
          perms=["bank.read", "payments.read"],
-         description="Cajas y bancos, cobros, pagos, estados de cuenta y conciliación bancaria."),
+         description="Cajas y bancos, cobros, pagos, transferencias, notas de crédito/débito, recibos y conciliación bancaria."),
     dict(code="facturacion", name="Facturación", category="finanzas", status="available", core=False, depends=["contabilidad", "contactos"],
+         parent="ventas",
          perms=["invoices.read"],
-         description="Facturas de venta y compra, notas de crédito, retenciones, cuentas por cobrar y por pagar."),
+         description="Facturas de venta y compra con productos de Inventarios, notas de crédito y débito, retenciones, CxC y CxP."),
     dict(code="activos", name="Activos fijos", category="finanzas", status="available", core=False, depends=["contabilidad"],
          perms=["assets.read"], description="Registro de activos, depreciación mensual automática y bajas."),
     dict(code="presupuestos", name="Presupuestos", category="finanzas", status="available", core=False, depends=["contabilidad"],
@@ -39,8 +44,9 @@ APPS: list[dict] = [
          description="Control de bóveda, arqueos y fondos en custodia."),
     # ---------------------------------------------------------------- ventas
     dict(code="ventas", name="Ventas", category="ventas", status="available", core=False, depends=["facturacion", "inventarios"], perms=["sales.read"],
-         description="Cotizaciones, pedidos de venta, listas de precios y comisiones."),
+         description="Cotizaciones, pedidos, punto de venta, facturación, devoluciones y comisiones."),
     dict(code="pos", name="Punto de venta", category="ventas", status="available", core=False, depends=["ventas"], perms=["pos.use"],
+         parent="ventas",
          description="Ventas de mostrador, arqueo de caja y tickets."),
     dict(code="contactos", name="Contactos", category="ventas", status="available", core=False, depends=[],
          perms=["partners.read"], description="Clientes, proveedores y empleados con sus datos fiscales y de crédito."),
@@ -48,8 +54,9 @@ APPS: list[dict] = [
          description="Oportunidades, embudo de ventas y seguimiento de clientes."),
     # ---------------------------------------------------------------- operaciones
     dict(code="compras", name="Compras", category="operaciones", status="available", core=False, depends=["facturacion", "inventarios"], perms=["purchases.read"],
-         description="Solicitudes y órdenes de compra, recepción de mercadería."),
+         description="Órdenes de compra, control y aprobaciones, recepción, facturas de proveedores y devoluciones."),
     dict(code="control_compras", name="Control de compras", category="operaciones", status="available", core=False, depends=["compras"], perms=["purchases.approve"],
+         parent="compras",
          description="Aprobaciones, límites por comprador y comparación de cotizaciones."),
     dict(code="inventarios", name="Inventarios", category="operaciones", status="available", core=False, depends=["contabilidad"], perms=["products.read"],
          description="Bodegas, kardex, costo promedio y ajustes de inventario."),
@@ -63,22 +70,22 @@ APPS: list[dict] = [
          description="Listas de materiales, órdenes de producción y costeo."),
     # ---------------------------------------------------------------- rrhh
     dict(code="empleados", name="Empleados", category="rrhh", status="available", core=False, depends=[], perms=["hr.read"],
-         description="Expedientes, contratos y estructura organizativa."),
+         description="Expedientes, departamentos, feriados, vacaciones y permisos."),
     dict(code="nomina", name="Nómina", category="rrhh", status="available", core=False, depends=["empleados", "contabilidad"],
          perms=["payroll.read"],
          description="Planillas con INSS, INATEC e IR salarial, aguinaldo, liquidaciones, colillas, provisiones y asientos automáticos."),
     dict(code="asistencias", name="Asistencias", category="rrhh", status="available", core=False, depends=["empleados"], perms=["hr.read"],
          description="Marcaciones, horarios y horas extra."),
     dict(code="vacaciones", name="Vacaciones y permisos", category="rrhh", status="available", core=False, depends=["empleados"],
-         perms=["hr.read", "leaves.request"],
+         perms=["hr.read", "leaves.request"], parent="empleados",
          description="Solicitudes, aprobaciones y saldos de vacaciones."),
     # ---------------------------------------------------------------- productividad
     dict(code="conversaciones", name="Conversaciones", category="productividad", status="available", core=False, depends=[], perms=[],
          description="Mensajería interna entre los usuarios de la empresa."),
     dict(code="calendario", name="Calendario", category="productividad", status="available", core=False, depends=[], perms=[],
          description="Agenda compartida, reuniones con participantes, recordatorios y salas de Google Meet."),
-    dict(code="tableros", name="Tableros e indicadores", category="productividad", status="available", core=False, depends=["contabilidad"],
-         perms=["dashboard.read"], description="Indicadores financieros en tiempo real calculados desde la contabilidad."),
+    dict(code="tableros", name="Tablero", category="productividad", status="available", core=False, depends=["contabilidad"],
+         perms=["dashboard.read"], description="Tableros personalizados, gráficos e indicadores en tiempo real calculados desde la contabilidad."),
     dict(code="documentos", name="Documentos", category="productividad", status="available", core=False, depends=[],
          perms=["documents.read"],
          description="Gestor documental con carpetas, versiones y firmas."),
@@ -92,4 +99,8 @@ APPS: list[dict] = [
          description="Empresa, sucursales, usuarios y roles, importación, respaldos y datos de demostración."),
 ]
 
+for _a in APPS:
+    _a.setdefault("parent", None)
+
 APP_BY_CODE = {a["code"]: a for a in APPS}
+CHILDREN = {a["code"]: [b["code"] for b in APPS if b["parent"] == a["code"]] for a in APPS}

@@ -21,7 +21,7 @@ def session_dict(ctx, s: PosSession, full=False):
     u = ctx.db.get(User, s.opened_by) if s.opened_by else None
     d = to_dict(s, cash_name=cash.name if cash else None, opened_by_name=u.full_name if u else None)
     if full:
-        d["orders"] = [to_dict(o, partner_name=o.partner.name) for o in ctx.db.scalars(
+        d["orders"] = [order_dict(ctx, o) for o in ctx.db.scalars(
             select(PosOrder).where(PosOrder.session_id == s.id).order_by(PosOrder.id.desc()))]
     return d
 
@@ -69,18 +69,113 @@ class PosLine(BaseModel):
     discount_pct: Decimal = Field(Decimal(0), ge=0, le=100)
 
 
+class PayIn(BaseModel):
+    method: str = Field(pattern="^(cash|card|transfer)$")
+    amount: Decimal = Field(ge=0)
+
+
+class AuthIn(BaseModel):
+    email: str
+    password: str
+
+
 class SaleIn(BaseModel):
     partner_id: int | None = None
     payment_method: str = "cash"
     amount_paid: Decimal | None = None
+    payments: list[PayIn] = []  # pagos combinados (efectivo + tarjeta + transferencia)
+    credit: bool = False  # venta a crédito (total o el saldo no pagado)
+    authorization: AuthIn | None = None  # credenciales del supervisor que autoriza descuento o crédito
     lines: list[PosLine]
+
+
+def order_dict(ctx, o: PosOrder):
+    from ..models import Invoice
+    inv = ctx.db.get(Invoice, o.invoice_id) if o.invoice_id else None
+    u = ctx.db.get(User, o.created_by) if o.created_by else None
+    a = ctx.db.get(User, o.authorized_by) if o.authorized_by else None
+    return to_dict(o, partner_name=o.partner.name, partner_ruc=o.partner.ruc, invoice_number=inv.number if inv else None,
+                   fiscal_number=inv.fiscal_number if inv else None, invoice_residual=inv.amount_residual if inv else None,
+                   cashier=u.full_name if u else None, authorized_by_name=a.full_name if a else None)
 
 
 @router.post("/pos/sessions/{sid}/orders")
 def sale(sid: int, data: SaleIn, ctx: Ctx = Depends(require("pos.use"))):
-    o = svc.pos_sale(ctx.db, ctx.company, _get(ctx, sid), {**data.model_dump(), "lines": [l.model_dump() for l in data.lines]}, ctx.user.id)
+    payload = {**data.model_dump(exclude={"authorization"}), "lines": [l.model_dump() for l in data.lines],
+               "payments": [p.model_dump() for p in data.payments],
+               "authorization": data.authorization.model_dump() if data.authorization else None}
+    o = svc.pos_sale(ctx.db, ctx.company, _get(ctx, sid), payload, ctx.user.id)
     ctx.db.commit()
-    return to_dict(o, partner_name=o.partner.name)
+    return order_dict(ctx, o)
+
+
+@router.get("/pos/orders")
+def list_orders(q: str | None = None, date_from: Date | None = None, date_to: Date | None = None, session_id: int | None = None,
+                state: str | None = None, ctx: Ctx = Depends(require("pos.use"))):
+    """Historial de ventas del punto de venta."""
+    from sqlalchemy import or_
+    from ..models import Partner
+    s = select(PosOrder).where(PosOrder.company_id == ctx.company_id)
+    if q:
+        s = s.join(Partner, PosOrder.partner_id == Partner.id).where(or_(PosOrder.number.ilike(f"%{q}%"), Partner.name.ilike(f"%{q}%")))
+    if date_from:
+        s = s.where(PosOrder.date >= date_from)
+    if date_to:
+        s = s.where(PosOrder.date <= date_to)
+    if session_id:
+        s = s.where(PosOrder.session_id == session_id)
+    if state:
+        s = s.where(PosOrder.state == state)
+    if ctx.branch_id:
+        s = s.where(PosOrder.session_id.in_(select(PosSession.id).where(PosSession.branch_id == ctx.branch_id)))
+    return [order_dict(ctx, o) for o in ctx.db.scalars(s.order_by(PosOrder.id.desc()).limit(500))]
+
+
+class ReturnLine(BaseModel):
+    product_id: int
+    quantity: Decimal = Field(gt=0)
+    condition: str = "good"
+
+
+class PosReturnIn(BaseModel):
+    lines: list[ReturnLine]
+    reason: str = "return"
+    notes: str | None = None
+    refund_method: str = Field("cash", pattern="^(cash|card|transfer|credit)$")
+    session_id: int | None = None
+    authorization: AuthIn | None = None
+
+
+@router.post("/pos/orders/{oid}/return")
+def pos_return(oid: int, data: PosReturnIn, ctx: Ctx = Depends(require("pos.use"))):
+    o = ctx.db.get(PosOrder, oid)
+    if not o or o.company_id != ctx.company_id:
+        raise NotFound("Ticket")
+    payload = {**data.model_dump(exclude={"authorization"}), "lines": [l.model_dump() for l in data.lines],
+               "authorization": data.authorization.model_dump() if data.authorization else None}
+    r = svc.pos_return(ctx.db, ctx.company, o, payload, ctx.user.id)
+    ctx.db.commit()
+    return {"return_id": r.id, "number": r.number, "credit_note_id": r.credit_note_id, "order": order_dict(ctx, o)}
+
+
+@router.get("/pos/settings")
+def get_settings(ctx: Ctx = Depends(require("pos.use"))):
+    c = svc.pos_settings(ctx.company)
+    return {**c, "can_discount": ctx.can("pos.discount"), "can_credit": ctx.can("pos.credit"), "can_return": ctx.can("returns.write")}
+
+
+class PosSettingsIn(BaseModel):
+    max_discount_pct: Decimal = Field(ge=0, le=100)
+    allow_credit: bool = True
+
+
+@router.put("/pos/settings")
+def put_settings(data: PosSettingsIn, ctx: Ctx = Depends(require("settings.manage"))):
+    st = dict(ctx.company.settings or {})
+    st["pos"] = {"max_discount_pct": str(data.max_discount_pct), "allow_credit": data.allow_credit}
+    ctx.company.settings = st
+    ctx.db.commit()
+    return get_settings(ctx)
 
 
 class CloseIn(BaseModel):
@@ -101,8 +196,8 @@ def get_order(oid: int, ctx: Ctx = Depends(require("pos.use"))):
     if not o or o.company_id != ctx.company_id:
         raise NotFound("Ticket")
     s = ctx.db.get(PosSession, o.session_id)
-    return to_dict(o, partner_name=o.partner.name, session_number=s.number, company=ctx.company.name, company_ruc=ctx.company.ruc,
-                   company_address=ctx.company.address)
+    return {**order_dict(ctx, o), "session_number": s.number, "company": ctx.company.name, "company_ruc": ctx.company.ruc,
+            "company_address": ctx.company.address, "company_phone": ctx.company.phone}
 
 
 @router.get("/pos/summary")

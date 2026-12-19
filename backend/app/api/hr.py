@@ -512,7 +512,16 @@ def list_attendance(date_from: str | None = None, date_to: str | None = None, em
     if ctx.branch_id:
         s = s.where(Attendance.employee_id.in_(select(Employee.id).where(Employee.branch_id == ctx.branch_id)))
     names = dict(ctx.db.execute(select(Employee.id, Employee.full_name).where(Employee.company_id == ctx.company_id)).all())
-    return [_att_dict(a, names) for a in ctx.db.scalars(s.order_by(Attendance.date.desc(), Attendance.employee_id))]
+    # Integración con Vacaciones y permisos: cada marcación indica si el día está cubierto por una ausencia aprobada
+    leaves = ctx.db.scalars(select(Leave).where(Leave.company_id == ctx.company_id, Leave.state == "approved",
+                                                Leave.date_from <= d2, Leave.date_to >= d1)).all()
+    out = []
+    for a in ctx.db.scalars(s.order_by(Attendance.date.desc(), Attendance.employee_id)):
+        d = _att_dict(a, names)
+        lv = next((l for l in leaves if l.employee_id == a.employee_id and l.date_from <= a.date <= l.date_to), None)
+        d["leave_label"] = svc.LEAVE_TYPES.get(lv.leave_type, lv.leave_type) if lv else None
+        out.append(d)
+    return out
 
 
 def _save_attendance(ctx: Ctx, data: AttendanceIn) -> Attendance:
@@ -528,6 +537,12 @@ def _save_attendance(ctx: Ctx, data: AttendanceIn) -> Attendance:
         PayrollRun.date_from <= data.date, PayrollRun.date_to >= data.date))
     if locked:
         raise BusinessError(f"Ese día ya se pagó en la planilla {locked}; no se puede modificar la asistencia")
+    if data.status != "absent":
+        lv = ctx.db.scalar(select(Leave).where(Leave.employee_id == e.id, Leave.state == "approved", Leave.leave_type != "paid",
+                                               Leave.date_from <= data.date, Leave.date_to >= data.date))
+        if lv:
+            raise BusinessError(f"{e.full_name} tiene {svc.LEAVE_TYPES.get(lv.leave_type, lv.leave_type).lower()} aprobada(s) ese día "
+                                f"({lv.date_from:%d/%m/%Y} al {lv.date_to:%d/%m/%Y}); cancele la ausencia antes de registrar asistencia")
     cfg = svc.config(ctx.company)
     worked, ot = svc.compute_attendance(data.check_in, data.check_out, cfg["hours_per_day"], cfg.get("break_hours", 1))
     if data.overtime_hours is not None:
@@ -682,6 +697,10 @@ def approve_leave(lid: int, ctx: Ctx = Depends(require("leaves.approve"))):
         if D(l.days) > bal and not cfg.get("allow_vacation_advance"):
             raise BusinessError(f"Saldo insuficiente: {l.employee.full_name} tendrá {bal} días acumulados al {l.date_to:%d/%m/%Y}")
     l.state, l.approved_by = "approved", ctx.user.id
+    # Asistencias: las faltas registradas dentro del período quedan justificadas por la ausencia aprobada
+    for a in ctx.db.scalars(select(Attendance).where(Attendance.employee_id == l.employee_id, Attendance.status == "absent",
+                                                     Attendance.date >= l.date_from, Attendance.date <= l.date_to)):
+        a.notes = f"Justificada: {svc.LEAVE_TYPES.get(l.leave_type, l.leave_type)} aprobada"
     ctx.db.commit()
     return _leave_dict(l)
 

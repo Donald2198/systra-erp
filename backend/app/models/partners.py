@@ -14,7 +14,9 @@ class Partner(Base, CompanyScoped, DemoFlag):
     __table_args__ = (UniqueConstraint("company_id", "code"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     code: Mapped[str] = mapped_column(String(20))
-    name: Mapped[str] = mapped_column(String(200), index=True)
+    name: Mapped[str] = mapped_column(String(200), index=True)  # razón social / nombre legal
+    trade_name: Mapped[str | None] = mapped_column(String(200))  # nombre comercial
+    image: Mapped[str | None] = mapped_column(Text)  # fotografía o logotipo (data URL, máx. ~300 KB)
     ruc: Mapped[str | None] = mapped_column(String(30), index=True)
     is_customer: Mapped[bool] = mapped_column(Boolean, default=False)
     is_supplier: Mapped[bool] = mapped_column(Boolean, default=False)

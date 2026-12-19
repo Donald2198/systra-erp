@@ -16,8 +16,8 @@ router = APIRouter(prefix="/finance", tags=["Finanzas"])
 
 
 @router.get("/analysis")
-def analysis(as_of: date | None = None, ctx: Ctx = Depends(require("finance.read"))):
-    return svc.analysis(ctx.db, ctx.company_id, as_of or date.today())
+def analysis(as_of: date | None = None, date_from: date | None = None, ctx: Ctx = Depends(require("finance.read"))):
+    return svc.analysis(ctx.db, ctx.company_id, as_of or date.today(), date_from)
 
 
 @router.get("/forecast")

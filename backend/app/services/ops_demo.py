@@ -249,6 +249,15 @@ def seed(db: Session, c: Company, today: date | None = None):
 
 def purge(db: Session, cid: int):
     """Elimina los documentos de operaciones marcados como demostración (antes de borrar facturas, pagos y asientos)."""
+    from ..models import Invoice, InvoiceLine, InvoiceReconciliation, ReturnOrder, TreasuryMove
+
+    demo_inv = select(Invoice.id).where(Invoice.company_id == cid, Invoice.is_demo.is_(True))
+    db.execute(delete(InvoiceReconciliation).where(InvoiceReconciliation.company_id == cid, (
+        InvoiceReconciliation.credit_id.in_(demo_inv) | InvoiceReconciliation.debit_id.in_(demo_inv))))
+    db.execute(delete(ReturnOrder).where(ReturnOrder.company_id == cid, ReturnOrder.is_demo.is_(True)))
+    db.execute(delete(TreasuryMove).where(TreasuryMove.company_id == cid, TreasuryMove.is_demo.is_(True)))
+    db.execute(update(Invoice).where(Invoice.company_id == cid, Invoice.is_demo.is_(True)).values(picking_id=None, warehouse_id=None))
+    db.execute(update(InvoiceLine).where(InvoiceLine.invoice_id.in_(demo_inv)).values(product_id=None))
     db.execute(delete(PosOrder).where(PosOrder.company_id == cid, PosOrder.is_demo.is_(True)))
     db.execute(delete(PosSession).where(PosSession.company_id == cid, PosSession.is_demo.is_(True)))
     db.execute(update(Picking).where(Picking.company_id == cid).values(route_id=None).where(
@@ -272,7 +281,9 @@ def purge(db: Session, cid: int):
     demo_products = select(Product.id).where(Product.company_id == cid, Product.is_demo.is_(True))
     # Productos demo sin documentos reales: se eliminan con sus existencias y lotes; las existencias se recalculan desde el kardex
     used = select(StockMove.product_id).where(StockMove.company_id == cid)
-    removable = select(Product.id).where(Product.company_id == cid, Product.is_demo.is_(True), Product.id.not_in(used))
+    invoiced = select(InvoiceLine.product_id).where(InvoiceLine.product_id.is_not(None))
+    removable = select(Product.id).where(Product.company_id == cid, Product.is_demo.is_(True), Product.id.not_in(used),
+                                         Product.id.not_in(invoiced))
     db.execute(delete(StockQuant).where(StockQuant.product_id.in_(removable)))
     db.execute(delete(Lot).where(Lot.product_id.in_(removable)))
     db.execute(delete(Product).where(Product.id.in_(removable)))
@@ -283,7 +294,9 @@ def purge(db: Session, cid: int):
         select(Warehouse.id).where(Warehouse.company_id == cid, Warehouse.is_demo.is_(True), Warehouse.id.not_in(used_wh)))))
     db.execute(delete(Warehouse).where(Warehouse.company_id == cid, Warehouse.is_demo.is_(True), Warehouse.id.not_in(used_wh),
                                        Warehouse.id.not_in(select(SaleOrder.warehouse_id).where(SaleOrder.company_id == cid, SaleOrder.warehouse_id.is_not(None))),
-                                       Warehouse.id.not_in(select(PurchaseOrder.warehouse_id).where(PurchaseOrder.company_id == cid, PurchaseOrder.warehouse_id.is_not(None)))))
+                                       Warehouse.id.not_in(select(PurchaseOrder.warehouse_id).where(PurchaseOrder.company_id == cid, PurchaseOrder.warehouse_id.is_not(None))),
+                                       Warehouse.id.not_in(select(Invoice.warehouse_id).where(Invoice.company_id == cid, Invoice.warehouse_id.is_not(None))),
+                                       Warehouse.id.not_in(select(ReturnOrder.warehouse_id).where(ReturnOrder.company_id == cid))))
     rebuild_stock(db, cid)
     db.flush()
 

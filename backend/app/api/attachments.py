@@ -15,7 +15,7 @@ from .common import to_dict
 router = APIRouter(prefix="/attachments", tags=["Documentos adjuntos"])
 MAX_SIZE = 15 * 1024 * 1024
 ALLOWED = {".pdf", ".png", ".jpg", ".jpeg", ".xlsx", ".xls", ".docx", ".doc", ".csv", ".txt", ".xml", ".zip"}
-MODELS = {"JournalEntry", "Invoice", "Payment", "Partner", "FixedAsset", "BankStatement", "Budget"}
+MODELS = {"JournalEntry", "Invoice", "Payment", "Partner", "FixedAsset", "BankStatement", "Budget", "ReturnOrder", "TreasuryMove"}
 
 
 @router.get("")

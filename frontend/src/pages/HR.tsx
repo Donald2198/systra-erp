@@ -376,7 +376,7 @@ export function AttendancePage() {
       { key: "date", label: "Fecha", render: (a) => fdate(a.date) }, { key: "employee_name", label: "Empleado" },
       { key: "check_in", label: "Entrada", render: (a) => a.check_in?.slice(0, 5) }, { key: "check_out", label: "Salida", render: (a) => a.check_out?.slice(0, 5) },
       { key: "worked_hours", label: "Horas", align: "right", render: (a) => num(a.worked_hours) }, { key: "overtime_hours", label: "Extra", align: "right", render: (a) => num(a.overtime_hours) },
-      { key: "status", label: "Estado", render: (a) => <Badge color={ST[a.status][0]}>{ST[a.status][1]}</Badge> },
+      { key: "status", label: "Estado", render: (a) => <span className="flex flex-wrap gap-1"><Badge color={ST[a.status][0]}>{ST[a.status][1]}</Badge>{a.leave_label && <Badge color="sky">{a.leave_label}</Badge>}</span> },
       ...(can("attendance.write") ? [{ key: "x", label: "", render: (a: any) => <button className="btn-ghost btn-sm" onClick={() => confirm("¿Eliminar la marcación?") && del.mutate(a.id)}><X size={14} /></button> }] : []),
     ]} />}
     <Modal open={!!edit} onClose={() => setEdit(null)} title="Registrar asistencia" size="sm"
@@ -394,24 +394,45 @@ export function AttendancePage() {
 }
 
 // =============================================================== VACACIONES Y PERMISOS
-export function LeavesPage() {
+const LEAVE_VIEWS: Record<string, [string, string]> = {
+  requests: ["Solicitudes de vacaciones y permisos", "Registre solicitudes; quedan pendientes hasta su aprobación"],
+  pending: ["Pendientes de aprobación", "Apruebe o rechace las solicitudes. Al aprobar, las ausencias en Asistencias quedan justificadas"],
+  approved: ["Ausencias aprobadas", "Se reflejan en Asistencias y en la Nómina del período (permisos sin goce, subsidios)"],
+  history: ["Historial de ausencias", "Todas las solicitudes, incluidas las rechazadas y canceladas"],
+  balances: ["Saldos de vacaciones", "15 días por cada 6 meses trabajados (art. 76 del Código del Trabajo)"],
+  permissions: ["Control de permisos", "Permisos con y sin goce, subsidios y otras ausencias distintas de vacaciones"],
+};
+
+export function LeavesPage({ view = "requests" }: { view?: string }) {
   const { can } = useAuth();
-  const [tab, setTab] = useState("pending");
-  const q = useQuery({ queryKey: ["leaves", tab], queryFn: () => api.get<any[]>("/leaves", tab === "all" ? {} : { state: tab }), enabled: tab !== "balances" });
-  const bal = useQuery({ queryKey: ["leave-balances"], queryFn: () => api.get<any[]>("/leaves/balances"), enabled: tab === "balances" });
+  const [f, setF] = useState({ q: "", date_from: "", date_to: "" });
+  const state = view === "pending" ? "pending" : view === "approved" ? "approved" : undefined;
+  const q = useQuery({ queryKey: ["leaves", state || "all"], queryFn: () => api.get<any[]>("/leaves", state ? { state } : {}), enabled: view !== "balances" });
+  const bal = useQuery({ queryKey: ["leave-balances"], queryFn: () => api.get<any[]>("/leaves/balances"), enabled: view === "balances" });
   const [form, setForm] = useState<any>(null);
-  const inv = ["leaves", "leave-balances", "hr-summary", "employee"];
-  const req = useAction((f: any) => api.post("/leaves", f), { ok: "Solicitud registrada", invalidate: inv, onDone: () => setForm(null) });
+  const inv = ["leaves", "leave-balances", "hr-summary", "employee", "attendance"];
+  const req = useAction((x: any) => api.post("/leaves", x), { ok: "Solicitud registrada", invalidate: inv, onDone: () => setForm(null) });
   const act = useAction(({ id, a }: { id: number; a: string }) => api.post(`/leaves/${id}/${a}`), { ok: "Solicitud actualizada", invalidate: inv });
+  const t = f.q.toLowerCase();
+  const rows = (q.data || []).filter((l) => (view !== "permissions" || l.leave_type !== "vacation") && (view !== "requests" || ["pending", "approved"].includes(l.state))
+    && (!t || `${l.employee_name} ${l.reason || ""} ${l.type_label}`.toLowerCase().includes(t)) && (!f.date_from || l.date_to >= f.date_from) && (!f.date_to || l.date_from <= f.date_to));
+  const [title, sub] = LEAVE_VIEWS[view] || LEAVE_VIEWS.requests;
+  const totalDays = rows.filter((l) => l.state === "approved").reduce((s2, l) => s2 + Number(l.days || 0), 0);
   return <div>
-    <PageHeader title="Vacaciones y permisos" subtitle="Solicitudes, aprobaciones y saldos (15 días por cada 6 meses, art. 76)" icon={<CalendarCheck2 size={20} />}
-      actions={can("leaves.request") && <button className="btn-primary" onClick={() => setForm({ leave_type: "vacation", date_from: today(), date_to: today() })}><Plus size={15} /> Nueva solicitud</button>} />
-    <Tabs tabs={[{ key: "pending", label: "Por aprobar" }, { key: "approved", label: "Aprobadas" }, { key: "all", label: "Todas" }, { key: "balances", label: "Saldos de vacaciones" }]} value={tab} onChange={setTab} />
-    {tab === "balances" ? (bal.isLoading ? <Spinner /> : <DataTable rows={bal.data || []} columns={[
+    <PageHeader title={title} subtitle={sub}
+      actions={can("leaves.request") && view !== "balances" && <button className="btn-primary" onClick={() => setForm({ leave_type: view === "permissions" ? "paid" : "vacation", date_from: today(), date_to: today() })}><Plus size={15} /> Nueva solicitud</button>} />
+    {view === "balances" ? (bal.isLoading ? <Spinner /> : <DataTable rows={bal.data || []} columns={[
       { key: "code", label: "Código" }, { key: "employee_name", label: "Empleado" }, { key: "hire_date", label: "Ingreso", render: (b) => fdate(b.hire_date) },
       { key: "accrued", label: "Acumuladas", align: "right", render: (b) => num(b.accrued) }, { key: "taken", label: "Gozadas", align: "right", render: (b) => num(b.taken) },
       { key: "paid", label: "Pagadas", align: "right", render: (b) => num(b.paid) }, { key: "balance", label: "Saldo (días)", align: "right", render: (b) => <b>{num(b.balance)}</b> }]} />)
-      : q.isLoading ? <Spinner /> : <DataTable rows={q.data || []} columns={[
+      : <>
+        <div className="card mb-3 grid gap-2 p-3 sm:grid-cols-4">
+          <input className="input" placeholder="Empleado, tipo o motivo" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} />
+          <input type="date" className="input" value={f.date_from} onChange={(e) => setF({ ...f, date_from: e.target.value })} />
+          <input type="date" className="input" value={f.date_to} onChange={(e) => setF({ ...f, date_to: e.target.value })} />
+          <p className="self-center text-xs text-slate-500">{rows.length} solicitudes · {num(totalDays)} días aprobados</p>
+        </div>
+        {q.isLoading ? <Spinner /> : <DataTable rows={rows} searchable={false} columns={[
         { key: "employee_name", label: "Empleado" }, { key: "type_label", label: "Tipo" },
         { key: "date_from", label: "Desde", render: (l) => fdate(l.date_from) }, { key: "date_to", label: "Hasta", render: (l) => fdate(l.date_to) },
         { key: "days", label: "Días", align: "right", render: (l) => num(l.days) }, { key: "reason", label: "Motivo" },
@@ -421,6 +442,7 @@ export function LeavesPage() {
             <button className="btn-ghost btn-sm text-rose-600" title="Rechazar" onClick={() => act.mutate({ id: l.id, a: "reject" })}><X size={14} /></button></>}
           {(l.state === "pending" || (l.state === "approved" && can("leaves.approve"))) && can("leaves.request") && <button className="btn-ghost btn-sm" onClick={() => confirm("¿Cancelar la solicitud?") && act.mutate({ id: l.id, a: "cancel" })}>Cancelar</button>}
         </div> }]} />}
+      </>}
     <Modal open={!!form} onClose={() => setForm(null)} title="Solicitud de ausencia" size="sm"
       footer={<><button className="btn-secondary" onClick={() => setForm(null)}>Cancelar</button><button className="btn-primary" disabled={req.isPending} onClick={() => req.mutate(form)}>Enviar</button></>}>
       {form && <div className="grid gap-3 sm:grid-cols-2">

@@ -1,20 +1,54 @@
-"""Facturación (ventas, compras, gastos, notas de crédito), cobros/pagos con retenciones y diferencial cambiario."""
+"""Facturación (ventas, compras, gastos, notas de crédito y débito), cobros/pagos con retenciones y diferencial cambiario.
+
+Integración con Inventarios (v0.7): cada línea puede llevar un producto del catálogo de Inventarios (product_id). Al
+validar una factura de venta o de compra registrada directamente (sin documento de origen), los productos almacenables
+salen o entran de la bodega indicada, se actualiza el kardex y se registra el costo de ventas al costo promedio. Las
+facturas generadas desde un pedido de venta, una orden de compra, un ticket del punto de venta o una devolución NO vuelven
+a mover inventario: esa mercadería ya la movió su documento de origen (source_model/source_id).
+"""
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..core.errors import BusinessError, NotFound
 from ..core.money import ZERO, D, money
-from ..models import Account, BankAccount, Company, Invoice, InvoiceLine, Partner, Payment, PaymentAllocation, Tax
+from ..models import (Account, BankAccount, Company, Invoice, InvoiceLine, InvoiceReconciliation, Partner, Payment, PaymentAllocation,
+                      Product, Tax)
 from . import ledger
 from .setup import setting_account
 
-OUT_TYPES = ("out_invoice", "out_refund")
-IN_TYPES = ("in_invoice", "in_refund")
-TYPE_LABELS = {"out_invoice": "Factura de venta", "out_refund": "Nota de crédito de venta",
-               "in_invoice": "Factura de compra/gasto", "in_refund": "Nota de crédito de proveedor"}
+OUT_TYPES = ("out_invoice", "out_refund", "out_debit")
+IN_TYPES = ("in_invoice", "in_refund", "in_debit")
+TYPE_LABELS = {"out_invoice": "Factura de venta", "out_refund": "Nota de crédito a cliente", "out_debit": "Nota de débito a cliente",
+               "in_invoice": "Factura de compra/gasto", "in_refund": "Nota de crédito de proveedor",
+               "in_debit": "Nota de débito de proveedor"}
+# Documentos que aumentan la obligación del tercero (cargos) y los que la disminuyen (abonos)
+CHARGE_TYPES = ("out_invoice", "out_debit", "in_invoice", "in_debit")
+CREDIT_TYPES = ("out_refund", "in_refund")
+NOTE_TYPES = ("out_refund", "out_debit", "in_refund", "in_debit")
+NOTE_PREFIX = {"out_refund": "NC", "out_debit": "ND", "in_refund": "NCP", "in_debit": "NDP"}
+# Motivos de notas de crédito y débito
+REASONS = {
+    "return": "Devolución de mercadería", "discount": "Descuento posterior a la venta", "billing_error": "Error de facturación",
+    "damaged": "Producto dañado o rechazado", "decrease": "Disminución del importe facturado",
+    "price_difference": "Diferencia de precio", "undercharge": "Importe facturado inferior al correspondiente",
+    "extra_charge": "Cargo adicional autorizado", "adjustment": "Ajuste comercial respaldado", "other": "Otro motivo",
+}
+
+
+def is_sale(mt: str) -> bool:
+    return mt in OUT_TYPES
+
+
+def note_number(db: Session, cid: int, mt: str, d: date) -> str:
+    """Consecutivo propio por tipo de nota y año: NC/2026/00001, ND/2026/00001, NCP/…, NDP/…"""
+    prefix = f"{NOTE_PREFIX[mt]}/{d.year}/"
+    n = db.scalar(select(func.count()).select_from(Invoice).where(Invoice.company_id == cid, Invoice.number.like(f"{prefix}%"))) + 1
+    while db.scalar(select(Invoice.id).where(Invoice.company_id == cid, Invoice.number == f"{prefix}{n:05d}")):
+        n += 1
+    return f"{prefix}{n:05d}"
 
 
 def _taxes(db: Session, cid: int) -> dict[str, Tax]:
@@ -78,6 +112,25 @@ def save_invoice(db: Session, company: Company, data: dict, inv: Invoice | None 
     inv.notes = data.get("notes")
     inv.expense_category = data.get("expense_category")
     inv.refund_of_id = data.get("refund_of_id")
+    inv.reason = data.get("reason")
+    if inv.reason and inv.reason not in REASONS:
+        raise BusinessError("Motivo de la nota inválido")
+    if mt in NOTE_TYPES:
+        if not inv.reason:
+            raise BusinessError("Indique el motivo de la nota de crédito o débito")
+        if inv.refund_of_id:
+            orig = db.get(Invoice, inv.refund_of_id)
+            if not orig or orig.company_id != company.id or orig.partner_id != partner.id:
+                raise BusinessError("La factura original no existe o pertenece a otro cliente/proveedor")
+            if orig.move_type not in ("out_invoice", "in_invoice") or is_sale(orig.move_type) != is_sale(mt):
+                raise BusinessError("La factura original no corresponde al tipo de nota")
+            if orig.state != "posted":
+                raise BusinessError(f"La factura original {orig.number or ''} no está validada")
+            if orig.currency_code != inv.currency_code:
+                raise BusinessError("La nota debe emitirse en la misma moneda que la factura original")
+    if "source_model" in data:
+        inv.source_model, inv.source_id = data.get("source_model"), data.get("source_id")
+    inv.warehouse_id = data.get("warehouse_id") or inv.warehouse_id
     inv.withholding_codes = data.get("withholding_codes") or []
     taxes = _taxes(db, company.id)
     for c in inv.withholding_codes:
@@ -89,19 +142,114 @@ def save_invoice(db: Session, company: Company, data: dict, inv: Invoice | None 
     inv.lines.clear()
     db.flush()
     for l in data["lines"]:
-        acc = db.get(Account, l["account_id"])
-        if not acc or acc.company_id != company.id or acc.is_group:
-            raise BusinessError(f"Cuenta inválida en la línea '{l.get('description')}'")
-        inv.lines.append(InvoiceLine(description=l.get("description") or acc.name, account_id=acc.id,
-                                     cost_center_id=l.get("cost_center_id"), quantity=D(l.get("quantity") or 1),
-                                     unit_price=D(l.get("unit_price") or 0), discount_pct=D(l.get("discount_pct") or 0),
-                                     tax_codes=l.get("tax_codes") or [], product_ref=l.get("product_ref")))
+        inv.lines.append(_build_line(db, company, inv, l))
+    if any(_storable(db, l) for l in inv.lines) and not inv.source_model and mt in ("out_invoice", "in_invoice"):
+        from . import inventory as inv_svc
+        inv.warehouse_id = inv_svc.get_warehouse(db, company.id, inv.warehouse_id, company).id
     compute_totals(db, inv)
     if inv.amount_total <= 0:
         raise BusinessError("El total de la factura debe ser mayor que cero")
     db.add(inv)
     db.flush()
     return inv
+
+
+def _build_line(db: Session, company: Company, inv: Invoice, l: dict) -> InvoiceLine:
+    """Línea de factura. Con producto: completa descripción, unidad, precio, cuenta e impuestos desde Inventarios
+    (los valores enviados explícitamente prevalecen). Sin producto: concepto manual con cuenta contable obligatoria."""
+    from . import inventory as inv_svc
+
+    sale = is_sale(inv.move_type)
+    p = None
+    if l.get("product_id"):
+        p = inv_svc.get_product(db, company.id, l["product_id"])
+        if not p.active:
+            raise BusinessError(f"El producto {p.code} está inactivo")
+    acc_id = l.get("account_id")
+    if not acc_id:
+        if not p:
+            raise BusinessError(f"Indique la cuenta contable de la línea '{l.get('description') or ''}'")
+        acc_id = (inv_svc.income_account(db, company, p) if sale else inv_svc.expense_account(db, company, p)).id
+    elif p and not sale and p.kind == "product" and not inv.source_model and inv.move_type == "in_invoice":
+        # compras de mercadería registradas directamente: la cuenta debe ser la de mercadería recibida por facturar,
+        # porque la entrada a bodega acredita esa cuenta (evita duplicar el inventario en contabilidad)
+        acc_id = inv_svc.expense_account(db, company, p).id
+    acc = db.get(Account, acc_id)
+    if not acc or acc.company_id != company.id or acc.is_group:
+        raise BusinessError(f"Cuenta inválida en la línea '{l.get('description') or (p.name if p else '')}'")
+    price = l.get("unit_price")
+    if price is None and p:
+        base = D(p.sale_price if sale else p.purchase_price)
+        rate = D(inv.exchange_rate or 1)
+        price = (base / rate).quantize(Decimal("0.0001")) if inv.currency_code != "NIO" and rate else base
+    taxes = l.get("tax_codes")
+    if taxes is None:
+        taxes = list((p.sale_tax_codes if sale else p.purchase_tax_codes) or []) if p else []
+    return InvoiceLine(description=l.get("description") or (p.name if p else acc.name), account_id=acc.id,
+                       cost_center_id=l.get("cost_center_id"), quantity=D(l.get("quantity") or 1), unit_price=D(price or 0),
+                       discount_pct=D(l.get("discount_pct") or 0), tax_codes=taxes,
+                       product_ref=l.get("product_ref") or (p.code if p else None), product_id=p.id if p else None,
+                       uom=l.get("uom") or (p.uom if p else None), origin_line_id=l.get("origin_line_id"))
+
+
+def _storable(db: Session, line: InvoiceLine) -> Product | None:
+    if not line.product_id:
+        return None
+    p = db.get(Product, line.product_id)
+    return p if p and p.kind == "product" else None
+
+
+def stock_check(db: Session, company: Company, inv: Invoice) -> list[dict]:
+    """Disponibilidad en la bodega de la factura para cada producto almacenable (solo ventas que mueven inventario)."""
+    from ..models import StockQuant
+
+    if inv.move_type != "out_invoice" or inv.source_model or not inv.warehouse_id:
+        return []
+    need: dict[int, Decimal] = {}
+    for l in inv.lines:
+        if _storable(db, l):
+            need[l.product_id] = need.get(l.product_id, ZERO) + D(l.quantity)
+    out = []
+    for pid, q in need.items():
+        p = db.get(Product, pid)
+        avail = D(db.scalar(select(func.coalesce(func.sum(StockQuant.quantity), 0)).where(
+            StockQuant.company_id == company.id, StockQuant.product_id == pid, StockQuant.warehouse_id == inv.warehouse_id)))
+        out.append({"product_id": pid, "code": p.code, "name": p.name, "required": q, "available": avail, "ok": avail >= q})
+    return out
+
+
+def _move_stock(db: Session, company: Company, inv: Invoice, user_id=None):
+    """Salida (venta) o entrada (compra) de inventario de una factura registrada directamente. Idempotente."""
+    from . import inventory as inv_svc
+
+    if inv.picking_id or inv.source_model or inv.move_type not in ("out_invoice", "in_invoice"):
+        return None
+    lines = [(l, _storable(db, l)) for l in inv.lines]
+    lines = [(l, p) for l, p in lines if p]
+    if not lines:
+        return None
+    wh = inv_svc.get_warehouse(db, company.id, inv.warehouse_id, company)
+    inv.warehouse_id = wh.id
+    if inv.move_type == "out_invoice":
+        short = [c for c in stock_check(db, company, inv) if not c["ok"]]
+        if short:
+            c = short[0]
+            raise BusinessError(f"Existencias insuficientes de {c['code']} {c['name']} en {wh.name}: hay {c['available']:,.2f}, "
+                                f"la factura requiere {c['required']:,.2f}")
+        items = [{"product": p, "quantity": l.quantity} for l, p in lines]
+        pk = inv_svc.deliver(db, company, wh, inv.date, items, partner=inv.partner, reference=inv.number, origin_model="Invoice",
+                             origin_id=inv.id, description=f"Venta {inv.number}", branch_id=inv.branch_id, is_demo=inv.is_demo,
+                             user_id=user_id)
+    else:
+        rate = D(inv.exchange_rate)
+        items = [{"product": p, "quantity": l.quantity, "unit_cost_nio": D(l.subtotal) / D(l.quantity) * rate} for l, p in lines]
+        pk = inv_svc.receive(db, company, wh, inv.date, items, partner=inv.partner, reference=inv.number, origin_model="Invoice",
+                             origin_id=inv.id, branch_id=inv.branch_id, is_demo=inv.is_demo, user_id=user_id)
+        for l, p in lines:
+            p.purchase_price = money(D(l.unit_price) * (1 - D(l.discount_pct) / 100) * rate)
+    if pk:
+        inv.picking_id = pk.id
+    return pk
 
 
 def _partner_account(db, company, partner: Partner, inv: Invoice) -> Account:
@@ -154,14 +302,87 @@ def post_invoice(db: Session, company: Company, inv: Invoice, user_id=None) -> I
                                origin_id=inv.id, is_demo=inv.is_demo, user_id=user_id)
     ledger.post_entry(db, entry, user_id)
     inv.entry_id = entry.id
-    inv.number = entry.number
+    inv.number = note_number(db, company.id, inv.move_type, inv.date) if inv.move_type in NOTE_TYPES else entry.number
     if inv.move_type == "out_invoice":
         inv.fiscal_number = next_fiscal_number(db, company)
     inv.state = "posted"
     inv.amount_residual = inv.amount_total
     inv.payment_state = "not_paid"
     db.flush()
+    _move_stock(db, company, inv, user_id)
+    # Nota de crédito vinculada: disminuye automáticamente el saldo pendiente de la factura original; el excedente
+    # queda como saldo a favor del cliente/empresa (reembolsable desde Tesorería o aplicable a otras facturas).
+    if inv.move_type in CREDIT_TYPES and inv.refund_of_id:
+        orig = db.get(Invoice, inv.refund_of_id)
+        if orig and orig.state == "posted" and D(orig.amount_residual) > 0:
+            reconcile(db, company, inv, orig, min(D(inv.amount_residual), D(orig.amount_residual)), user_id=user_id)
+    db.flush()
     return inv
+
+
+def reconcile(db: Session, company: Company, credit: Invoice, debit: Invoice, amount, d: date | None = None, user_id=None) -> InvoiceReconciliation:
+    """Aplica una nota de crédito (abono) contra una factura o nota de débito (cargo) del mismo tercero, sin caja.
+    Si la moneda es extranjera y los tipos de cambio difieren, registra el diferencial cambiario."""
+    amount = money(amount)
+    if credit.move_type not in CREDIT_TYPES or debit.move_type not in CHARGE_TYPES:
+        raise BusinessError("Solo se aplica una nota de crédito contra una factura o nota de débito")
+    if is_sale(credit.move_type) != is_sale(debit.move_type):
+        raise BusinessError("La nota y la factura deben ser ambas de clientes o ambas de proveedores")
+    if credit.company_id != company.id or debit.company_id != company.id or credit.partner_id != debit.partner_id:
+        raise BusinessError("La nota y la factura deben pertenecer al mismo cliente o proveedor")
+    if credit.state != "posted" or debit.state != "posted":
+        raise BusinessError("Ambos documentos deben estar validados")
+    if credit.currency_code != debit.currency_code:
+        raise BusinessError("La nota y la factura deben estar en la misma moneda")
+    if amount <= 0 or amount > D(credit.amount_residual) or amount > D(debit.amount_residual):
+        raise BusinessError(f"Monto a aplicar inválido: saldo de la nota {D(credit.amount_residual):,.2f}, "
+                            f"saldo de la factura {D(debit.amount_residual):,.2f}")
+    d = d or max(credit.date, debit.date)
+    entry = None
+    diff = money(amount * (D(debit.exchange_rate) - D(credit.exchange_rate)))  # C$: valor en libros del cargo − del abono
+    if diff != 0:
+        sale = is_sale(debit.move_type)
+        pacc = _entry_partner_account(db, debit)
+        # cliente: la CxC del cargo se cancela a su tasa (crédito) y la del abono a la suya (débito); la diferencia es
+        # pérdida si el cargo valía más. Proveedor: lo inverso.
+        s = 1 if sale else -1
+        lines = [{"account_id": pacc, "partner_id": debit.partner_id, "description": f"Aplicación {credit.number} a {debit.number}",
+                  "debit": ZERO if s * diff > 0 else abs(diff), "credit": abs(diff) if s * diff > 0 else ZERO}]
+        acc = setting_account(db, company, "fx_loss" if s * diff > 0 else "fx_gain")
+        lines.append({"account_id": acc.id, "partner_id": debit.partner_id, "description": f"Diferencial cambiario {credit.number}",
+                      "debit": abs(diff) if s * diff > 0 else ZERO, "credit": ZERO if s * diff > 0 else abs(diff)})
+        entry = ledger.create_and_post(db, company.id, date_=d, description=f"Diferencial cambiario por aplicación de {credit.number}",
+                                       lines=lines, journal_type="general", origin="invoice", origin_model="InvoiceReconciliation",
+                                       is_demo=debit.is_demo, user_id=user_id)
+    r = InvoiceReconciliation(company_id=company.id, credit_id=credit.id, debit_id=debit.id, date=d, amount=amount,
+                              entry_id=entry.id if entry else None, created_by=user_id)
+    db.add(r)
+    for doc in (credit, debit):
+        doc.amount_residual = money(D(doc.amount_residual) - amount)
+        doc.payment_state = "paid" if doc.amount_residual == 0 else "partial"
+    db.flush()
+    return r
+
+
+def unreconcile(db: Session, r: InvoiceReconciliation, user_id=None):
+    if r.state != "posted":
+        raise BusinessError("La aplicación ya fue anulada")
+    from ..models import JournalEntry
+
+    if r.entry_id:
+        ledger.reverse_entry(db, db.get(JournalEntry, r.entry_id), None, "Anulación de aplicación de nota", user_id)
+    for iid in (r.credit_id, r.debit_id):
+        doc = db.get(Invoice, iid)
+        doc.amount_residual = money(D(doc.amount_residual) + D(r.amount))
+        doc.payment_state = "not_paid" if doc.amount_residual == D(doc.amount_total) else "partial"
+    r.state = "cancelled"
+    db.flush()
+
+
+def reconciliations_of(db: Session, inv: Invoice) -> list[InvoiceReconciliation]:
+    return list(db.scalars(select(InvoiceReconciliation).where(
+        InvoiceReconciliation.state == "posted",
+        (InvoiceReconciliation.credit_id == inv.id) | (InvoiceReconciliation.debit_id == inv.id))))
 
 
 def next_fiscal_number(db: Session, company: Company) -> str | None:
@@ -181,14 +402,26 @@ def next_fiscal_number(db: Session, company: Company) -> str | None:
     return f"{cfg.get('series') + '-' if cfg.get('series') else ''}{nxt:0{width}d}"
 
 
-def cancel_invoice(db: Session, inv: Invoice, user_id=None, reason=""):
+def cancel_invoice(db: Session, inv: Invoice, user_id=None, reason="", from_return=False):
     if inv.state == "cancelled":
         raise BusinessError("La factura ya está anulada")
     if inv.state == "posted":
+        from ..models import JournalEntry, Picking, ReturnOrder
+
+        if db.scalar(select(ReturnOrder.id).where(ReturnOrder.invoice_id == inv.id, ReturnOrder.state == "done").limit(1)):
+            raise BusinessError("La factura tiene devoluciones registradas; anule primero las devoluciones")
+        if not from_return and db.scalar(select(ReturnOrder.id).where(ReturnOrder.credit_note_id == inv.id, ReturnOrder.state == "done").limit(1)):
+            raise BusinessError("Esta nota pertenece a una devolución: anule la devolución")
+        for r in reconciliations_of(db, inv):  # las aplicaciones de notas no son pagos: se deshacen con la anulación
+            unreconcile(db, r, user_id)
         if D(inv.amount_residual) != D(inv.amount_total):
             raise BusinessError("La factura tiene pagos aplicados; anule primero los pagos")
-        from ..models import JournalEntry
         ledger.reverse_entry(db, db.get(JournalEntry, inv.entry_id), None, f"Anulación de factura {inv.number}. {reason}", user_id)
+        if inv.picking_id:
+            from . import inventory as inv_svc
+            pk = db.get(Picking, inv.picking_id)
+            if pk and pk.state == "done":
+                inv_svc.reverse_picking(db, db.get(Company, inv.company_id), pk, user_id)
     inv.state = "cancelled"
     inv.amount_residual = ZERO
     db.flush()
@@ -250,7 +483,7 @@ def register_payment(db: Session, company: Company, data: dict, user_id=None, is
             raise BusinessError("Factura inválida o no validada")
         if inv.partner_id != partner.id:
             raise BusinessError(f"La factura {inv.number} pertenece a otro tercero")
-        expected = "inbound" if inv.move_type in ("out_invoice", "in_refund") else "outbound"
+        expected = "inbound" if inv.move_type in ("out_invoice", "out_debit", "in_refund") else "outbound"
         if expected != ptype:
             raise BusinessError(f"La factura {inv.number} no corresponde a un {'cobro' if ptype == 'inbound' else 'pago'}")
         if amt > D(inv.amount_residual):

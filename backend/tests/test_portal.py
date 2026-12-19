@@ -88,7 +88,10 @@ def test_apps_permissions_by_role(client, admin):
     assert aux.post("/apps/activos/deactivate").status_code == 403
     d = login(client, "cajero@demo.systra.local", "Demo1234*")
     caj = _apps(Api(client, d["access_token"], admin.company_id))
-    assert caj["tesoreria"]["accessible"] and not caj["auditoria"]["accessible"] and not caj["contabilidad"]["accessible"]
+    assert caj["tesoreria"]["accessible"] and not caj["auditoria"]["accessible"]
+    # v0.7: Tesorería está integrada en Contabilidad; el cajero entra a Contabilidad solo por su menú de Tesorería
+    assert caj["contabilidad"]["accessible"] and caj["contabilidad"].get("via_children")
+    assert caj["tesoreria"]["hosted_by"] == "contabilidad"
 
 
 def test_messages_between_users(client, admin):

@@ -17,6 +17,7 @@ class BankAccount(Base, CompanyScoped, DemoFlag):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     kind: Mapped[str] = mapped_column(String(10), default="bank")  # bank/cash
+    cash_type: Mapped[str | None] = mapped_column(String(12))  # cajas: general / petty (caja chica) / pos
     bank_name: Mapped[str | None] = mapped_column(String(80))
     account_number: Mapped[str | None] = mapped_column(String(40))
     currency_code: Mapped[str] = mapped_column(String(3), default="NIO")

@@ -53,3 +53,14 @@ class Dashboard(Base, CompanyScoped, DemoFlag):
     description: Mapped[str | None] = mapped_column(String(300))
     shared: Mapped[bool] = mapped_column(Boolean, default=False)
     widgets: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class UserPreference(Base, CompanyScoped):
+    """Preferencias personales de un usuario dentro de una empresa (p. ej. orden de las aplicaciones del portal)."""
+
+    __tablename__ = "user_preferences"
+    __table_args__ = (UniqueConstraint("user_id", "company_id", "key"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    key: Mapped[str] = mapped_column(String(40))
+    value: Mapped[dict | list | None] = mapped_column(JSON)

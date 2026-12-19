@@ -1,7 +1,7 @@
 import { CornerDownLeft, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { flatItems, rememberApp, ui, useApps } from "../lib/apps";
+import { flatItems, menusFor, rememberApp, ui, useApps } from "../lib/apps";
 import { useAuth } from "../lib/auth";
 import AppIcon from "./AppIcon";
 
@@ -11,7 +11,7 @@ type Hit = { key: string; app: string; title: string; sub: string; path?: string
 
 /** Buscador global: aplicaciones habilitadas y sus pantallas, más los próximos módulos (sin enlace). */
 export default function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { enabled, coming } = useApps();
+  const { portal: enabled, coming, isOn } = useApps();
   const { can } = useAuth();
   const nav = useNavigate();
   const [q, setQ] = useState("");
@@ -23,7 +23,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
     const out: Hit[] = [];
     for (const a of enabled) {
       out.push({ key: a.code, app: a.code, title: a.label, sub: a.description, path: ui(a.code).home });
-      for (const i of flatItems(ui(a.code).menus)) {
+      for (const i of flatItems(menusFor(a.code, isOn))) {
         if (i.perm && !can(i.perm)) continue;
         out.push({ key: `${a.code}${i.path}`, app: a.code, title: i.label, sub: `${a.label} › ${i.label}`, path: i.path });
       }
@@ -32,7 +32,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
     const t = norm(q.trim());
     if (!t) return out.filter((h) => !h.path || h.key === h.app).slice(0, 40);
     return out.filter((h) => norm(`${h.title} ${h.sub}`).includes(t)).slice(0, 40);
-  }, [q, enabled, coming, can]);
+  }, [q, enabled, coming, can, isOn]);
 
   if (!open) return null;
   const go = (h?: Hit) => {

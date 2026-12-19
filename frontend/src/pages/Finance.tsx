@@ -22,18 +22,26 @@ function health(it: any): "emerald" | "amber" | "slate" {
 /** Indicadores financieros calculados desde el balance y el estado de resultados. */
 export function FinanceAnalysis() {
   const [asOf, setAsOf] = useState(today());
-  const q = useQuery({ queryKey: ["finance-analysis", asOf], queryFn: () => api.get<any>("/finance/analysis", { as_of: asOf }) });
+  const [from, setFrom] = useState("");
+  const q = useQuery({ queryKey: ["finance-analysis", asOf, from], queryFn: () => api.get<any>("/finance/analysis", { as_of: asOf, date_from: from || undefined }) });
+  const presets: [string, () => string][] = [["Últimos 12 meses", () => ""], ["Este año", () => `${asOf.slice(0, 4)}-01-01`], ["Este mes", () => `${asOf.slice(0, 7)}-01`],
+    ["Trimestre", () => { const m = Number(asOf.slice(5, 7)); const qm = String(Math.floor((m - 1) / 3) * 3 + 1).padStart(2, "0"); return `${asOf.slice(0, 4)}-${qm}-01`; }]];
   const d = q.data;
   return (
     <div>
-      <PageHeader title="Análisis financiero" subtitle="Razones financieras calculadas en tiempo real desde la contabilidad" icon={<Gauge size={20} />}
-        actions={<input type="date" className="input w-auto" value={asOf} onChange={(e) => setAsOf(e.target.value)} />} />
+      <PageHeader title="Indicadores Financieros" subtitle="Razones financieras calculadas con los saldos contables reales del período seleccionado" icon={<Gauge size={20} />}
+        actions={<div className="flex flex-wrap items-center gap-2 text-sm">
+          <select className="input w-auto" value={presets.findIndex(([, f]) => f() === from)} onChange={(e) => { const i = Number(e.target.value); if (i >= 0) setFrom(presets[i][1]()); }}>
+            {presets.map(([l], i) => <option key={l} value={i}>{l}</option>)}<option value={-1} disabled>Personalizado</option></select>
+          <label className="flex items-center gap-1">Desde <input type="date" className="input w-auto" value={from || q.data?.period_from || ""} onChange={(e) => setFrom(e.target.value)} /></label>
+          <label className="flex items-center gap-1">Corte <input type="date" className="input w-auto" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></label>
+        </div>} />
       {q.isLoading || !d ? <Spinner /> : <>
         <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Kpi label="Efectivo y bancos" value={money(d.base.cash)} icon={<Banknote size={18} />} />
           <Kpi label="Activo total" value={money(d.base.total_assets)} tone="accent" />
           <Kpi label="Pasivo total" value={money(d.base.total_liabilities)} tone="amber" />
-          <Kpi label="Utilidad neta 12 meses" value={money(d.base.net_income)} sub={`desde ${fdate(d.period_from)}`} tone="emerald" />
+          <Kpi label="Utilidad neta del período" value={money(d.base.net_income)} sub={`${fdate(d.period_from)} al ${fdate(d.as_of)}`} tone="emerald" />
         </div>
         <div className="grid gap-4 lg:grid-cols-2">
           {d.groups.map((g: any) => (

@@ -111,7 +111,7 @@ python -m pytest -q                         # SQLite temporal
 SYSTRA_SECRET_KEY=x SYSTRA_TEST_DATABASE_URL=postgresql+psycopg://u:p@localhost/systra_test python -m pytest -q
 ```
 
-Más de 90 pruebas de integración (v0.6). Incluyen, entre otras: autenticación y bloqueo, aislamiento entre empresas, permisos por rol, importación del catálogo, partida doble, períodos cerrados, facturas con retenciones, diferencial cambiario, depreciación, cierre de ejercicio, conciliación, bitácora, adjuntos, datos demo, y portal (activar/desactivar aplicaciones, bloqueo de API, permisos por rol, mensajería, notificaciones y actividades) tableros personalizables, IR (anticipos y liquidación anual) y restricción por sucursal; RR. HH. y nómina, operaciones, calendario con series y correo, feriados, planilla quincenal, INSS/VET,
+Más de 100 pruebas de integración (v0.7). Incluyen, entre otras: autenticación y bloqueo, aislamiento entre empresas, permisos por rol, importación del catálogo, partida doble, períodos cerrados, facturas con retenciones, diferencial cambiario, depreciación, cierre de ejercicio, conciliación, bitácora, adjuntos, datos demo, y portal (activar/desactivar aplicaciones, bloqueo de API, permisos por rol, mensajería, notificaciones y actividades) tableros personalizables, IR (anticipos y liquidación anual) y restricción por sucursal; RR. HH. y nómina, operaciones, calendario con series y correo, feriados, planilla quincenal, INSS/VET,
 verificación en dos pasos, migraciones y una prueba de humo de toda la API. Pasan en SQLite y en PostgreSQL 16.
 
 ## 4. Datos de demostración

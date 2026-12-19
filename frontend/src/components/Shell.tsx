@@ -1,7 +1,8 @@
 import { LayoutGrid, Lock } from "lucide-react";
 import { useEffect } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
-import { APP_UI, appForPath, flatItems, rememberApp, SYSTEM_PAGES, useApps } from "../lib/apps";
+import { appForPath, flatItems, menusFor, rememberApp, SYSTEM_PAGES, useApps } from "../lib/apps";
+import { LeaveGuard } from "../lib/unsaved";
 import { useAuth } from "../lib/auth";
 import { Spinner } from "./ui";
 import TopBar from "./TopBar";
@@ -18,11 +19,11 @@ export function DemoBanner() {
 export default function Shell() {
   const loc = useLocation();
   const { enabled, isLoading, isOn } = useApps();
-  const code = appForPath(loc.pathname, enabled.map((a) => a.code));
+  const code = appForPath(loc.pathname, enabled.map((a) => a.code), Object.fromEntries(enabled.map((a) => [a.code, a.hosted_by])));
   const system = SYSTEM_PAGES[loc.pathname];
   const { can } = useAuth();
   // permiso requerido por la pantalla según el menú de su aplicación
-  const item = code ? flatItems(APP_UI[code]?.menus).find((i) => i.path === loc.pathname) : undefined;
+  const item = code ? flatItems(menusFor(code, isOn)).find((i) => i.path === loc.pathname) : undefined;
   const allowed = !item?.perm || can(item.perm);
   useEffect(() => { if (code) rememberApp(code); }, [code]);
 
@@ -31,6 +32,7 @@ export default function Shell() {
       <TopBar appCode={code} title={system?.label} />
       <DemoBanner />
       {isOn("calendario") && <CalendarAlerts />}
+      <LeaveGuard />
       <main key={code || loc.pathname} className="page-in mx-auto max-w-[1600px] p-3 sm:p-6">
         {isLoading ? <Spinner /> : (code || system) && allowed ? <Outlet /> : (
           <div className="mx-auto mt-16 max-w-md card p-8 text-center">

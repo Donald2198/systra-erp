@@ -5,12 +5,13 @@ import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { fdate, money, num, today, yearStart } from "../lib/format";
-import { accLabel, useAccounts, useAction, useBanks } from "../lib/hooks";
+import { accLabel, useAccounts, useAction, useBanks, useCompany } from "../lib/hooks";
 import { Badge, DataTable, Field, Kpi, Modal, PageHeader, SearchSelect, Spinner, StateBadge } from "../components/ui";
 
 export function BanksPage() {
   const { can } = useAuth();
   const banks = useBanks();
+  const company = useCompany();
   const accounts = useAccounts();
   const cash = (accounts.data || []).filter((a) => a.account_type === "asset_cash" && !a.is_group);
   const [edit, setEdit] = useState<any>(null);
@@ -29,7 +30,7 @@ export function BanksPage() {
           {banks.data?.map((b: any) => (
             <button key={b.id} onClick={() => setSel(b.id)} className={`card p-4 text-left transition ${sel === b.id ? "ring-2 ring-brand-500" : "hover:shadow-md"}`}>
               <div className="flex items-start justify-between">
-                <div><p className="font-medium">{b.name}</p><p className="text-xs text-slate-500">{b.kind === "cash" ? "Caja" : b.bank_name} · {b.account_code}</p></div>
+                <div><p className="font-medium">{b.name}</p><p className="text-xs text-slate-500">{b.kind === "cash" ? ({ petty: "Caja chica", pos: "Caja de punto de venta" } as any)[b.cash_type] || "Caja general" : b.bank_name} · {b.account_code}{b.branch_name ? ` · ${b.branch_name}` : ""}</p></div>
                 <span className="flex gap-1"><Badge color={b.currency_code === "USD" ? "sky" : "slate"}>{b.currency_code}</Badge>
                   {can("bank.write") && <span className="btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); setEdit(b); }}><Pencil size={12} /></span>}</span>
               </div>
@@ -63,6 +64,8 @@ export function BanksPage() {
         {edit && <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Nombre"><input className="input" value={edit.name || ""} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
           <Field label="Tipo"><select className="input" value={edit.kind} onChange={(e) => setEdit({ ...edit, kind: e.target.value })}><option value="bank">Banco</option><option value="cash">Caja</option></select></Field>
+          {edit.kind === "cash" && <Field label="Tipo de caja"><select className="input" value={edit.cash_type || "general"} onChange={(e) => setEdit({ ...edit, cash_type: e.target.value })}><option value="general">Caja general</option><option value="petty">Caja chica</option><option value="pos">Caja de punto de venta</option></select></Field>}
+          {(company.data?.branches?.length || 0) > 1 && <Field label="Sucursal"><select className="input" value={edit.branch_id || ""} onChange={(e) => setEdit({ ...edit, branch_id: e.target.value ? Number(e.target.value) : null })}><option value="">Todas / casa matriz</option>{company.data.branches.map((x: any) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>}
           <Field label="Banco"><input className="input" value={edit.bank_name || ""} onChange={(e) => setEdit({ ...edit, bank_name: e.target.value })} /></Field>
           <Field label="N.º de cuenta"><input className="input" value={edit.account_number || ""} onChange={(e) => setEdit({ ...edit, account_number: e.target.value })} /></Field>
           <Field label="Moneda"><select className="input" value={edit.currency_code} onChange={(e) => setEdit({ ...edit, currency_code: e.target.value })}><option>NIO</option><option>USD</option></select></Field>

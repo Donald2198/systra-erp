@@ -26,6 +26,8 @@ XLSX_COLS = [("code", "Código"), ("name", "Nombre"), ("ruc", "RUC/Cédula"), ("
 class PartnerIn(BaseModel):
     code: str | None = None
     name: str = Field(min_length=2)
+    trade_name: str | None = None
+    image: str | None = None  # data URL de la fotografía o logotipo (máx. 300 KB)
     ruc: str | None = None
     is_customer: bool = False
     is_supplier: bool = False
@@ -54,6 +56,11 @@ def _next_code(ctx: Ctx):
 
 
 def _validate(ctx: Ctx, data: PartnerIn, pid=None):
+    if data.image:
+        if not data.image.startswith("data:image/"):
+            raise BusinessError("La imagen debe ser PNG, JPG, WEBP o SVG")
+        if len(data.image) > 420_000:
+            raise BusinessError("La imagen es demasiado grande (máximo 300 KB)")
     if not (data.is_customer or data.is_supplier or data.is_employee):
         raise BusinessError("Marque al menos un rol: cliente, proveedor o empleado")
     if data.ruc:
@@ -77,10 +84,10 @@ def list_partners(q: str | None = None, role: str | None = None, active: bool | 
         s = s.where(Partner.active.is_(active))
     partners = ctx.db.scalars(s.order_by(Partner.name)).all()
     bal = dict(ctx.db.execute(select(Invoice.partner_id, func.sum(Invoice.amount_residual * Invoice.exchange_rate))
-                              .where(Invoice.company_id == ctx.company_id, Invoice.state == "posted", Invoice.move_type == "out_invoice")
+                              .where(Invoice.company_id == ctx.company_id, Invoice.state == "posted", Invoice.move_type.in_(("out_invoice", "out_debit")))
                               .group_by(Invoice.partner_id)).all())
     pay = dict(ctx.db.execute(select(Invoice.partner_id, func.sum(Invoice.amount_residual * Invoice.exchange_rate))
-                              .where(Invoice.company_id == ctx.company_id, Invoice.state == "posted", Invoice.move_type == "in_invoice")
+                              .where(Invoice.company_id == ctx.company_id, Invoice.state == "posted", Invoice.move_type.in_(("in_invoice", "in_debit")))
                               .group_by(Invoice.partner_id)).all())
     return [to_dict(p, receivable=round(float(bal.get(p.id) or 0), 2), payable=round(float(pay.get(p.id) or 0), 2)) for p in partners]
 
@@ -149,6 +156,85 @@ def get_partner(pid: int, ctx: Ctx = Depends(require("partners.read"))):
         raise NotFound("Tercero")
     invs = ctx.db.scalars(select(Invoice).where(Invoice.partner_id == pid).order_by(Invoice.date.desc()).limit(50))
     return to_dict(p, invoices=[to_dict(i) for i in invs])
+
+
+@router.get("/{pid}/dossier")
+def dossier(pid: int, date_from: date | None = None, date_to: date | None = None, ctx: Ctx = Depends(require("partners.read"))):
+    """Expediente del contacto: información general, estado de cuenta, historial de ventas y compras, facturas, cobros y
+    pagos, notas de crédito/débito, devoluciones y documentos adjuntos (cada sección según los permisos del usuario)."""
+    from ..models import Attachment, Payment, PurchaseOrder, ReturnOrder, SaleOrder
+    from ..services import invoicing
+    from ..services.reports import partner_statement
+
+    p = ctx.db.get(Partner, pid)
+    if not p or p.company_id != ctx.company_id:
+        raise NotFound("Tercero")
+    today = date.today()
+    date_to = date_to or today
+    date_from = date_from or date(date_to.year - 1, date_to.month, 1)
+    out = {"partner": to_dict(p), "sections": []}
+
+    def inv_row(i):
+        return {"id": i.id, "number": i.number, "move_type": i.move_type, "type_label": invoicing.TYPE_LABELS[i.move_type], "date": i.date,
+                "due_date": i.due_date, "currency_code": i.currency_code, "amount_total": i.amount_total, "amount_residual": i.amount_residual,
+                "state": i.state, "payment_state": i.payment_state, "reason_label": invoicing.REASONS.get(i.reason or "")}
+    if ctx.can("invoices.read"):
+        invs = ctx.db.scalars(select(Invoice).where(Invoice.company_id == ctx.company_id, Invoice.partner_id == pid)
+                              .order_by(Invoice.date.desc(), Invoice.id.desc()).limit(300)).all()
+        out["invoices"] = [inv_row(i) for i in invs if i.move_type in ("out_invoice", "in_invoice")]
+        out["notes"] = [inv_row(i) for i in invs if i.move_type in invoicing.NOTE_TYPES]
+        posted = [i for i in invs if i.state == "posted"]
+        sign = lambda i: -1 if i.move_type in invoicing.CREDIT_TYPES else 1  # noqa: E731
+        out["summary"] = {
+            "receivable_nio": round(float(sum(sign(i) * i.amount_residual * i.exchange_rate for i in posted if i.move_type.startswith("out_"))), 2),
+            "payable_nio": round(float(sum(sign(i) * i.amount_residual * i.exchange_rate for i in posted if i.move_type.startswith("in_"))), 2),
+            "sales_nio": round(float(sum(sign(i) * i.amount_untaxed * i.exchange_rate for i in posted if i.move_type.startswith("out_"))), 2),
+            "purchases_nio": round(float(sum(sign(i) * i.amount_untaxed * i.exchange_rate for i in posted if i.move_type.startswith("in_"))), 2),
+            "overdue_nio": round(float(sum(i.amount_residual * i.exchange_rate for i in posted
+                                           if i.move_type in invoicing.CHARGE_TYPES and i.amount_residual > 0 and i.due_date < today)), 2),
+        }
+        out["sections"] += ["invoices", "notes"]
+    if ctx.can("payments.read"):
+        out["payments"] = [{"id": x.id, "number": x.number, "date": x.date, "payment_type": x.payment_type, "amount": x.amount,
+                            "currency_code": x.currency_code, "method": x.method, "state": x.state}
+                           for x in ctx.db.scalars(select(Payment).where(Payment.company_id == ctx.company_id, Payment.partner_id == pid)
+                                                   .order_by(Payment.date.desc()).limit(200))]
+        out["sections"].append("payments")
+    if ctx.can("reports.read"):
+        st = partner_statement(ctx.db, ctx.company_id, pid, date_from, date_to)
+        lines = []
+        for acc in st.get("accounts", []):
+            for l in acc.get("lines", []):
+                lines.append({**l, "account": f"{acc.get('code')} {acc.get('name')}"})
+        lines.sort(key=lambda l: (str(l.get("date")), l.get("number") or ""))
+        bal = 0.0
+        opening = round(float(sum(float(a.get("opening") or 0) for a in st.get("accounts", []))), 2)
+        bal = opening
+        for l in lines:
+            bal += float(l.get("debit") or 0) - float(l.get("credit") or 0)
+            l["running"] = round(bal, 2)
+        out["statement"] = {"date_from": date_from, "date_to": date_to, "opening": opening, "lines": lines, "closing": round(bal, 2)}
+        out["sections"].append("statement")
+    if p.is_customer and ctx.can("sales.read"):
+        out["sale_orders"] = [{"id": o.id, "number": o.number, "date": o.date, "state": o.state, "amount_total": o.amount_total,
+                               "currency_code": o.currency_code} for o in ctx.db.scalars(
+            select(SaleOrder).where(SaleOrder.company_id == ctx.company_id, SaleOrder.partner_id == pid).order_by(SaleOrder.date.desc()).limit(100))]
+        out["sections"].append("sales")
+    if p.is_supplier and ctx.can("purchases.read"):
+        out["purchase_orders"] = [{"id": o.id, "number": o.number, "date": o.date, "state": o.state, "amount_total": o.amount_total,
+                                   "currency_code": o.currency_code} for o in ctx.db.scalars(
+            select(PurchaseOrder).where(PurchaseOrder.company_id == ctx.company_id, PurchaseOrder.partner_id == pid)
+            .order_by(PurchaseOrder.date.desc()).limit(100))]
+        out["sections"].append("purchases")
+    if ctx.can("invoices.read"):
+        out["returns"] = [{"id": r.id, "number": r.number, "kind": r.kind, "date": r.date, "state": r.state}
+                          for r in ctx.db.scalars(select(ReturnOrder).where(ReturnOrder.company_id == ctx.company_id, ReturnOrder.partner_id == pid)
+                                                  .order_by(ReturnOrder.date.desc()).limit(100))]
+    out["attachments"] = [{"id": a.id, "filename": a.filename, "size": a.size, "description": a.description, "created_at": a.created_at}
+                          for a in ctx.db.scalars(select(Attachment).where(Attachment.company_id == ctx.company_id,
+                                                                           Attachment.res_model == "Partner", Attachment.res_id == pid))]
+    out["sections"].append("attachments")
+    return out
 
 
 @router.post("")

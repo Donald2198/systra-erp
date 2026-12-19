@@ -294,7 +294,7 @@ def cash_flow(db: Session, cid: int, date_from: date, date_to: date, branch_id=N
 
 # ------------------------------------------------------------------ CxC / CxP
 def aging(db: Session, cid: int, kind: str, as_of: date):
-    types = ("out_invoice", "out_refund") if kind == "receivable" else ("in_invoice", "in_refund")
+    types = ("out_invoice", "out_refund", "out_debit") if kind == "receivable" else ("in_invoice", "in_refund", "in_debit")
     q = select(Invoice).where(Invoice.company_id == cid, Invoice.state == "posted", Invoice.move_type.in_(types),
                               Invoice.amount_residual != 0, Invoice.date <= as_of)
     buckets = ["current", "d1_30", "d31_60", "d61_90", "d90_plus"]

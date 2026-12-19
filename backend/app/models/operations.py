@@ -245,7 +245,9 @@ class PosOrder(Base, CompanyScoped, DemoFlag):
     number: Mapped[str] = mapped_column(String(40))
     partner_id: Mapped[int] = mapped_column(ForeignKey("partners.id"))
     date: Mapped[_dt.date] = mapped_column(Date, index=True)
-    payment_method: Mapped[str] = mapped_column(String(12), default="cash")  # cash / card / transfer
+    payment_method: Mapped[str] = mapped_column(String(12), default="cash")  # cash / card / transfer / mixed / credit
+    payments: Mapped[list | None] = mapped_column(JSON)  # [{method, amount, payment_id}] (pagos combinados)
+    authorized_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))  # supervisor que autorizó descuento/crédito
     amount_untaxed: Mapped[Decimal] = mapped_column(MONEY, default=0)
     amount_tax: Mapped[Decimal] = mapped_column(MONEY, default=0)
     amount_total: Mapped[Decimal] = mapped_column(MONEY, default=0)
@@ -255,7 +257,7 @@ class PosOrder(Base, CompanyScoped, DemoFlag):
     payment_id: Mapped[int | None] = mapped_column(ForeignKey("payments.id"))
     picking_id: Mapped[int | None] = mapped_column(ForeignKey("pickings.id"))
     lines: Mapped[list] = mapped_column(JSON, default=list)
-    state: Mapped[str] = mapped_column(String(10), default="paid")  # paid / cancelled
+    state: Mapped[str] = mapped_column(String(10), default="paid")  # paid / credit / refunded / partial_ref / cancelled
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     partner: Mapped[Partner] = relationship()
 
